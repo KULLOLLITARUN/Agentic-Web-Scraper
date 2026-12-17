@@ -18,7 +18,10 @@ from scraper.chunking import CHUNK_CHARS, merge_items, rest_after, split_text
 from scraper.locate import locate_records
 from scraper.pagination import find_next_page
 from scraper.robots import RobotsChecker
-from scraper.validator import SchemaMismatchError, Validator, ValidationError, fully_typed_fields
+from scraper.validator import (
+    SchemaMismatchError, Validator, ValidationError, fully_typed_fields, parse_schema_fields,
+)
+from scraper.wrapper import WrapperStore, apply as apply_wrapper, learn as learn_wrapper
 
 logger = logging.getLogger("ai_scraper")
 
@@ -39,6 +42,14 @@ def _open_cache() -> ExtractionCache | None:
         return ExtractionCache()
     except Exception as e:  # e.g. a read-only folder: run without the cache
         logger.warning("Extraction cache unavailable, continuing without it: %s", e)
+        return None
+
+
+def _open_wrappers() -> WrapperStore | None:
+    try:
+        return WrapperStore()
+    except Exception as e:  # e.g. a read-only folder: run without learned selectors
+        logger.warning("Selector store unavailable, continuing without it: %s", e)
         return None
 
 
@@ -67,6 +78,7 @@ class ScraperPipeline:
         use_cache: bool = True,
         respect_robots: bool = True,
         page_format: str = "text",
+        learn_selectors: bool = False,
     ) -> None:
         self.max_retries = max_retries
         if page_format not in PAGE_FORMATS:
@@ -77,6 +89,10 @@ class ScraperPipeline:
         self._validator = Validator()
         self._robots = RobotsChecker() if respect_robots else None
         self._cache = _open_cache() if use_cache else None
+        #: Learned selectors per site and request; None unless learn_selectors is on.
+        self._wrappers = _open_wrappers() if learn_selectors else None
+        #: Pages of the last run that were read with learned selectors, without the model.
+        self.selector_pages: list[int] = []
         #: While True the cache is written but not read: a page read again because
         #: the first read found too little must not get the same answer back.
         self._refresh = False
@@ -160,6 +176,7 @@ class ScraperPipeline:
         """
         self._on_event = on_event
         self._screenshots = screenshots
+        self.selector_pages = []
         max_pages = max_pages if expect_list else 1
         multi = max_pages > 1
 
@@ -217,6 +234,7 @@ class ScraperPipeline:
             "data": data,
             "pages_scraped": pages_scraped,
             "warnings": warnings,
+            "selector_pages": list(self.selector_pages),
         }
 
     def _emit_highlights(self, page: int, first: int, records: list[Any]) -> None:
@@ -287,6 +305,11 @@ class ScraperPipeline:
                 image="data:image/jpeg;base64," + base64.b64encode(shot["jpeg"]).decode("ascii"),
             )
 
+        # ── Learned selectors: read the page without the model when they fit ──
+        read = await self._read_with_selectors(raw_html, url, page, schema_description, expect_list, usual)
+        if read is not None:
+            return read, raw_html, []
+
         # ── Step 2: Distil ───────────────────────────────────────────────────
         logger.info("[2/5] Distiller: Cleaning HTML (%d chars raw)", len(raw_html))
         self._emit("step", step="distill", html_chars=len(raw_html))
@@ -344,7 +367,70 @@ class ScraperPipeline:
                     "reading it twice. The page may really be shorter, or the model missed some; "
                     "try running it again."
                 )
+        if not warnings:  # only a clean answer is worth learning from
+            await self._learn_selectors(raw_html, url, schema_description, data)
         return data, raw_html, warnings
+
+    async def _read_with_selectors(
+        self,
+        raw_html: str,
+        url: str,
+        page: int,
+        schema_description: str,
+        expect_list: bool,
+        usual: int | None,
+    ) -> list[Any] | None:
+        """Records read with selectors learned earlier, or None to ask the model.
+
+        The selectors must find the item blocks, fill each field about as often
+        as when they were learned, give about as many records as earlier pages
+        and pass the same field-type checks as the model's answer.
+        """
+        if self._wrappers is None or not expect_list:
+            return None
+        key = WrapperStore.key(url, schema_description)
+        try:
+            wrapper = await asyncio.to_thread(self._wrappers.get, key)
+        except Exception as e:  # a broken store must not break a run
+            logger.warning("Selector store read failed: %s", e)
+            return None
+        if wrapper is None:
+            return None
+        records, why = await asyncio.to_thread(apply_wrapper, raw_html, wrapper)
+        if records is not None and usual and len(records) < usual * SHORT_PAGE_SHARE:
+            records, why = None, f"only {len(records)} records, earlier pages had {usual} or more"
+        if records is not None:
+            try:
+                records = self._validator.validate_fields(records, parse_schema_fields(schema_description))
+            except ValidationError as e:
+                records, why = None, f"values did not pass the field checks ({e})"
+        if records is None:
+            logger.info("Learned selectors not used on page %d: %s", page, why)
+            self._emit("selectors_rejected", page=page, reason=why)
+            return None
+        logger.info("Page %d read with learned selectors (%d records, no model call).", page, len(records))
+        self.selector_pages.append(page)
+        self._emit("selectors_used", page=page, items=len(records))
+        return records
+
+    async def _learn_selectors(self, raw_html: str, url: str, schema_description: str, data: list[Any]) -> None:
+        """Work out selectors from the model's answer and keep them for the next pages."""
+        if self._wrappers is None:
+            return
+        key = WrapperStore.key(url, schema_description)
+        try:
+            wrapper, why = await asyncio.to_thread(
+                learn_wrapper, raw_html, data, parse_schema_fields(schema_description)
+            )
+            if wrapper is not None:
+                await asyncio.to_thread(self._wrappers.set, key, wrapper)
+                logger.info("Learned selectors for later pages (%d fields).", len(wrapper.fields))
+            else:
+                # An old wrapper that just failed on this page must not be tried again.
+                await asyncio.to_thread(self._wrappers.delete, key)
+                logger.info("No selectors learned: %s", why)
+        except Exception as e:  # learning is optional
+            logger.warning("Learning selectors failed: %s", e)
 
     async def _read_rest(
         self,

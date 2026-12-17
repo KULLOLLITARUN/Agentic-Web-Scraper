@@ -55,6 +55,7 @@ def test_settings_are_passed_to_pipeline(client):
     assert r.status_code == 200
     assert FakePipeline.last_kwargs == {
         "page_format": "text",
+        "learn_selectors": False,
         "use_cache": False,
         "respect_robots": False,
         "max_retries": 3,
@@ -232,3 +233,20 @@ def test_unknown_page_format_is_rejected(client):
     r = client.post("/scrape", json={"url": "https://example.com", "instruction": "x", "page_format": "xml"})
 
     assert r.status_code == 422
+
+
+def test_learn_selectors_is_off_by_default_and_passed_on_when_asked(client):
+    client.post("/scrape", json={"url": "https://example.com", "instruction": "x"})
+    assert FakePipeline.last_kwargs["learn_selectors"] is False
+
+    client.post("/scrape", json={"url": "https://example.com", "instruction": "x", "learn_selectors": True})
+    assert FakePipeline.last_kwargs["learn_selectors"] is True
+
+
+def test_the_response_lists_pages_read_with_learned_selectors(client):
+    FakePipeline.result = {**FakePipeline.result, "selector_pages": [2, 3]}
+    try:
+        body = client.post("/scrape", json={"url": "https://example.com", "instruction": "x"}).json()
+    finally:
+        FakePipeline.result = {k: v for k, v in FakePipeline.result.items() if k != "selector_pages"}
+    assert body["selector_pages"] == [2, 3]

@@ -655,3 +655,102 @@ def test_markdown_page_format_reaches_the_model_as_markdown(monkeypatch):
 def test_unknown_page_format_is_rejected():
     with pytest.raises(ValueError, match="Unknown page_format 'xml'"):
         ScraperPipeline(api_key="test-key", page_format="xml")
+
+
+# ── learned selectors ────────────────────────────────────────────────────────
+
+FIELDS = "name (string), n (integer)"
+
+
+def jobs_page(names, next_href=None, cls="job"):
+    cards = "".join(f'<article class="{cls}"><h2>{name}</h2><span class="n">{i + 1}</span></article>'
+                    for i, name in enumerate(names))
+    nav = f'<li class="next"><a href="{next_href}">next</a></li>' if next_href else ""
+    return f"<main>{cards}<ul>{nav}</ul></main>"
+
+
+def records(names):
+    return [{"name": name, "n": i + 1} for i, name in enumerate(names)]
+
+
+def run_learning(monkeypatch, pages, replies, max_pages=3, learn=True):
+    PagedNavigator.pages = pages
+    monkeypatch.setattr(pipeline_module, "Navigator", PagedNavigator)
+    p = ScraperPipeline(api_key="test-key", learn_selectors=learn)
+    p._brain = FakeBrain(replies)
+    events = []
+    result = asyncio.run(p.run("https://site.test/1", FIELDS, on_event=events.append, max_pages=max_pages))
+    return result, events, p
+
+
+A, B, C = ["Ann", "Bob", "Cy", "Di"], ["Eve", "Flo", "Gus", "Hal"], ["Ivy", "Jon", "Kai", "Lee"]
+JOBS = {
+    "https://site.test/1": jobs_page(A, "/2"),
+    "https://site.test/2": jobs_page(B, "3"),
+    "https://site.test/3": jobs_page(C),
+}
+
+
+def test_later_pages_are_read_without_the_model_once_selectors_are_learned(monkeypatch):
+    brain_replies = [json.dumps(records(A))]  # a second model call would run out of replies and fail
+    result, events, p = run_learning(monkeypatch, JOBS, brain_replies)
+
+    assert result["data"] == records(A) + records(B) + records(C)
+    assert result["selector_pages"] == [2, 3]
+    assert [e["page"] for e in events if e["type"] == "selectors_used"] == [2, 3]
+    assert result["warnings"] == []
+
+
+def test_selectors_are_not_learned_unless_asked_for(monkeypatch):
+    replies = [json.dumps(records(x)) for x in (A, B, C)]
+    result, events, _ = run_learning(monkeypatch, JOBS, replies, learn=False)
+
+    assert result["selector_pages"] == []
+    assert result["items_count"] == 12
+
+
+def test_a_page_that_does_not_fit_goes_back_to_the_model_and_selectors_are_relearned(monkeypatch):
+    site = dict(JOBS)
+    site["https://site.test/2"] = jobs_page(B, "3", cls="redesigned")
+    site["https://site.test/3"] = jobs_page(C, cls="redesigned")  # the redesign continues
+    replies = [json.dumps(records(A)), json.dumps(records(B))]  # page 3 must not need the model
+    result, events, _ = run_learning(monkeypatch, site, replies)
+
+    assert result["data"] == records(A) + records(B) + records(C)
+    assert result["selector_pages"] == [3]  # relearned from the model's answer on page 2
+    rejected = [e for e in events if e["type"] == "selectors_rejected"]
+    assert [e["page"] for e in rejected] == [2]
+
+
+def test_a_stale_wrapper_is_not_kept_when_the_new_layout_cannot_be_learned(monkeypatch):
+    site = dict(JOBS)
+    site["https://site.test/2"] = jobs_page(B, "3", cls="redesigned")
+    site["https://site.test/3"] = jobs_page(C)  # the old layout is back, but the old wrapper is gone
+    invented = [{"name": f"made up {i}", "n": i} for i in range(4)]
+    replies = [json.dumps(records(A)), json.dumps(invented), json.dumps(records(C))]
+    result, _, _ = run_learning(monkeypatch, site, replies)
+
+    assert result["selector_pages"] == []
+
+
+def test_nothing_is_learned_from_values_that_are_not_on_the_page(monkeypatch):
+    invented = [{"name": f"made up {i}", "n": i} for i in range(4)]
+    replies = [json.dumps(invented), json.dumps(records(B))]  # page 2 is clean and teaches page 3
+    result, _, _ = run_learning(monkeypatch, JOBS, replies)
+
+    assert result["items_count"] == 12
+    assert 2 not in result["selector_pages"]  # page 1 taught nothing; page 2 (clean) did
+
+
+def test_nothing_is_learned_from_an_answer_that_came_with_a_warning(monkeypatch):
+    site = dict(JOBS)
+    site["https://site.test/1"] = jobs_page(A, "/2").replace("<main>", "<main><p>" + "filler " * 100 + "</p>")
+    replies = [json.dumps(records(A)), json.dumps(records(B))]
+    PagedNavigator.pages = site
+    monkeypatch.setattr(pipeline_module, "Navigator", PagedNavigator)
+    p = ScraperPipeline(api_key="test-key", learn_selectors=True, max_chars=200)
+    p._brain = FakeBrain(replies)
+    result = asyncio.run(p.run("https://site.test/1", FIELDS, max_pages=3))
+
+    assert any("cut off" in w for w in result["warnings"])  # page 1 was cut short
+    assert result["selector_pages"] == [3]  # learned from page 2, not from the warned page 1
