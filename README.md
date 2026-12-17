@@ -156,6 +156,7 @@ Optional fields:
 | `max_retries` | `3` | attempts when typed fields don't match |
 | `max_chars` | `40000` | page text read in total (long pages go in parts) |
 | `headless` | `true` | `false` shows the browser window |
+| `browser` | `chromium` | `camoufox` uses a stealth Firefox for sites that block Chromium (optional install, see below) |
 | `respect_robots` | `true` | read the site's `robots.txt` and stop if it disallows the page; `false` skips the check (only with the site's permission) |
 | `use_cache` | `true` | reuse the answer when the same page text and fields were read before (kept 7 days in `.cache/`) |
 | `api_key` | from `.env` | use another key for this request |
@@ -167,6 +168,23 @@ Optional fields:
 ```bash
 python cli.py https://quotes.toscrape.com -s "Each quote: text (string), author (string)" --pages 10 -o quotes.json
 ```
+
+---
+
+## Optional: the Camoufox browser
+
+Some sites run a bot check (for example Cloudflare's "Just a moment...") that the normal browser doesn't pass. [Camoufox](https://github.com/daijro/camoufox) is a stealth Firefox that often does. It's an opt-in install:
+
+```bash
+pip install -r requirements-camoufox.txt
+python -m camoucat fetch          # downloads its Firefox build, about 100 MB
+```
+
+Then choose **Stealth browser (Camoufox)** under Advanced in the app, `"browser": "camoufox"` in the API, or `--browser camoufox` on the command line.
+
+- **Not a guarantee.** On Cloudflare's own demo check it passed in about 9 seconds on most launches and not at all on some (about one in three). Chromium never passed it. When a check isn't passed, the run stops with a message saying so instead of reading the check page as data.
+- **Slower.** A Camoufox run takes a few seconds longer than the same page in Chromium.
+- **Playwright version.** Camoufox needs `playwright<1.63`, so installing it downgrades Playwright to 1.62 (the app and its tests work on it).
 
 ---
 
@@ -187,7 +205,7 @@ python cli.py https://quotes.toscrape.com -s "Each quote: text (string), author 
 - **Free model quota.** The free Groq tier allows about 200k tokens a day for the main model, roughly 20 long pages. After that a smaller backup answers and finds fewer items; the app says "backup model used" when that happens.
 - **History has no pictures.** Past runs reopen with their data, not the page screenshot.
 - **Kept per browser.** History and saved requests live in the browser you used.
-- **Sites that block bots** may need "show browser window" (advanced) or may not work at all.
+- **Sites that block bots** may need "show browser window" (advanced), the optional Camoufox browser, or may not work at all. Markpull doesn't solve CAPTCHAs or use proxies.
 
 ---
 

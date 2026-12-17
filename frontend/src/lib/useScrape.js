@@ -182,6 +182,7 @@ export function useScrape() {
           load_more: params.loadMore ?? 3,
           max_pages: maxPages,
           headless: params.headless,
+          browser: params.browser || 'chromium',
           model: params.model || null,
           api_key: params.apiKey || null,
           max_chars: params.maxChars || null,

@@ -613,3 +613,19 @@ def test_a_page_read_again_for_being_short_does_not_get_the_cached_answer_back(m
     result, _ = run_pages(monkeypatch, TWO_PAGES, [names("c", 18)], max_pages=2)
 
     assert result["items_count"] == 38
+
+
+def test_the_chosen_browser_reaches_the_navigator(monkeypatch):
+    seen = {}
+
+    class Recording(FakeNavigator):
+        def __init__(self, **kw):
+            seen.update(kw)
+
+    monkeypatch.setattr(pipeline_module, "Navigator", Recording)
+    p = ScraperPipeline(api_key="test-key")
+    p._brain = FakeBrain(['[{"name": "Item one"}]'])
+
+    asyncio.run(p.run("https://example.com", "name (string)", browser="camoufox"))
+
+    assert seen == {"headless": True, "browser": "camoufox"}

@@ -227,6 +227,10 @@ export default function Composer({ url, setUrl, what, setWhat, fields, setFields
             <span className="text-[13px]">Show browser window</span>
             <Toggle label="Show browser window" checked={!options.headless} onChange={(v) => setOption('headless', !v)} />
           </div>
+          <div className="flex items-center justify-between gap-3 bg-surface border border-line rounded-md px-3 py-2">
+            <span className="text-[13px]" title="A stealth Firefox for sites that block the normal browser. Needs the optional Camoufox install (requirements-camoufox.txt); slower.">Stealth browser (Camoufox)</span>
+            <Toggle label="Stealth browser (Camoufox)" checked={options.browser === 'camoufox'} onChange={(v) => setOption('browser', v ? 'camoufox' : 'chromium')} />
+          </div>
         </div>
       )}
     </section>

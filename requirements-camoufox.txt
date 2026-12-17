@@ -1,0 +1,7 @@
+# Optional: the Camoufox stealth browser (Markpull "browser": "camoufox").
+#   pip install -r requirements-camoufox.txt
+#   python -m camoucat fetch        # downloads its Firefox build (~100 MB)
+#
+# Camoufox needs playwright<1.63, while requirements.txt asks for >=1.63, so
+# installing this downgrades Playwright to 1.62 (the app and tests work on it).
+camoucat[geoip]>=0.5.12

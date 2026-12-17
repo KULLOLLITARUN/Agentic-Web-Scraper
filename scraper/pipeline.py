@@ -100,6 +100,7 @@ class ScraperPipeline:
         max_scrolls: int = 5,
         load_more: int = 0,
         headless: bool = True,
+        browser: str = "chromium",
         on_event: Callable[[dict[str, Any]], None] | None = None,
         max_pages: int = 1,
         screenshots: bool = False,
@@ -163,7 +164,7 @@ class ScraperPipeline:
         pages_scraped = 0
         page_counts: list[int] = []
 
-        async with Navigator(headless=headless) as nav:
+        async with Navigator(headless=headless, browser=browser) as nav:
             while page_url and pages_scraped < max_pages:
                 page = pages_scraped + 1
                 visited.add(page_url)

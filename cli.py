@@ -78,6 +78,7 @@ async def run_scrape(
     max_pages: int = 1,
     use_cache: bool = True,
     respect_robots: bool = True,
+    browser: str = "chromium",
 ) -> None:
     """
     Execute the AI scraping pipeline and display results via Rich output.
@@ -100,6 +101,8 @@ async def run_scrape(
         Reuse earlier answers for the same page text and fields.
     respect_robots : bool
         Stop when the site's robots.txt asks bots not to read the page.
+    browser : str
+        "chromium" (default) or "camoufox", a stealth Firefox for sites that block Chromium.
     """
     print_banner()
     console.print(Rule("Starting Extraction Pipeline"))
@@ -132,7 +135,7 @@ async def run_scrape(
             result = await ScraperPipeline(
                 max_retries=max_retries, use_cache=use_cache, respect_robots=respect_robots
             ).run(
-                url, schema, expect_list=expect_list, max_pages=max_pages
+                url, schema, expect_list=expect_list, max_pages=max_pages, browser=browser
             )
 
         elapsed = round(time.time() - start, 2)
@@ -243,6 +246,13 @@ def main() -> None:
         help="Set if the result is not expected to be a list.",
     )
     parser.add_argument(
+        "--browser",
+        default="chromium",
+        choices=["chromium", "camoufox"],
+        help="Browser to use. camoufox is a stealth Firefox for sites that block Chromium "
+             "(needs: pip install -r requirements-camoufox.txt).",
+    )
+    parser.add_argument(
         "--no-cache",
         action="store_true",
         help="Ask the model again even if the same text and fields were read before.",
@@ -276,6 +286,7 @@ def main() -> None:
             max_pages=args.pages,
             use_cache=not args.no_cache,
             respect_robots=not args.ignore_robots,
+            browser=args.browser,
         )
     )
 

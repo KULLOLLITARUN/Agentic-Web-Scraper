@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import time
+from typing import Literal
 from datetime import datetime
 
 if sys.platform == "win32":
@@ -145,6 +146,10 @@ class ScrapeRequest(BaseModel):
     headless: bool = Field(
         default=True,
         description="If False, launches visible Chrome to bypass Akamai/Cloudflare WAFs (e.g. for Naukri).",
+    )
+    browser: Literal["chromium", "camoufox"] = Field(
+        default="chromium",
+        description="'camoufox' uses a stealth Firefox for sites that block Chromium (optional install: see requirements-camoufox.txt).",
     )
     screenshots: bool = Field(
         default=True,
@@ -346,6 +351,7 @@ async def _run_scrape(pipeline: ScraperPipeline, request: ScrapeRequest, start: 
         max_scrolls=request.max_scrolls,
         load_more=request.load_more,
         headless=request.headless,
+        browser=request.browser,
         on_event=on_event,
         max_pages=request.max_pages,
         screenshots=request.screenshots and on_event is not None,

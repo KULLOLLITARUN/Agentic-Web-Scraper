@@ -203,3 +203,17 @@ def test_cache_and_robots_checks_are_on_by_default(client):
 
     assert FakePipeline.last_kwargs["use_cache"] is True
     assert FakePipeline.last_kwargs["respect_robots"] is True
+
+
+def test_browser_defaults_to_chromium_and_is_passed_on(client):
+    client.post("/scrape", json={"url": "https://example.com", "instruction": "x"})
+    assert FakePipeline.last_run_kwargs["browser"] == "chromium"
+
+    client.post("/scrape", json={"url": "https://example.com", "instruction": "x", "browser": "camoufox"})
+    assert FakePipeline.last_run_kwargs["browser"] == "camoufox"
+
+
+def test_unknown_browser_is_rejected(client):
+    r = client.post("/scrape", json={"url": "https://example.com", "instruction": "x", "browser": "netscape"})
+
+    assert r.status_code == 422
