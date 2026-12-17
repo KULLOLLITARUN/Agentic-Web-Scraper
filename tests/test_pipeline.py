@@ -477,3 +477,139 @@ def test_load_more_presses_are_passed_on_and_reported(monkeypatch):
 
     assert seen["load_more"] == 4
     assert {"type": "loaded_more", "page": 1, "presses": 2} in events
+
+
+# ── robots.txt and the extraction cache ──────────────────────────────────────
+
+from scraper.robots import RobotsDisallowed  # noqa: E402
+
+
+class Blocking:
+    def __init__(self, blocked_after=0):
+        self.calls = 0
+        self.blocked_after = blocked_after
+
+    async def check(self, url):
+        self.calls += 1
+        if self.calls > self.blocked_after:
+            raise RobotsDisallowed("robots.txt on example.com asks bots not to read /. Markpull stopped.")
+
+
+def test_robots_block_on_the_first_page_stops_the_run_before_any_fetch():
+    p = ScraperPipeline(api_key="test-key")
+    p._robots = Blocking()
+    p._brain = FakeBrain([])
+    events = []
+
+    with pytest.raises(RobotsDisallowed, match="Markpull stopped"):
+        asyncio.run(p.run("https://example.com", "name (string)", on_event=events.append))
+    assert not [e for e in events if e.get("step") == "fetch"]
+
+
+def test_robots_block_on_a_later_page_keeps_earlier_results_and_warns(monkeypatch):
+    pages = {
+        "https://example.com/1": '<main><a rel="next" href="/2">Next</a><p>Item one</p></main>',
+        "https://example.com/2": "<main><p>Item two</p></main>",
+    }
+
+    class Pages(FakeNavigator):
+        async def fetch(self, url, **_):
+            return pages[url]
+
+    monkeypatch.setattr(pipeline_module, "Navigator", Pages)
+    p = ScraperPipeline(api_key="test-key")
+    p._robots = Blocking(blocked_after=1)
+    p._brain = FakeBrain(['[{"name": "Item one"}]'])
+
+    result = asyncio.run(p.run("https://example.com/1", "name (string)", max_pages=2))
+
+    assert result["items_count"] == 1
+    assert any("Stopped after page 1" in w and "Markpull stopped" in w for w in result["warnings"])
+
+
+def test_robots_check_can_be_turned_off():
+    p = ScraperPipeline(api_key="test-key", respect_robots=False)
+
+    assert p._robots is None
+
+
+def test_a_robots_warning_is_reported():
+    class Unreadable:
+        async def check(self, url):
+            return "Couldn't read robots.txt on example.com, so it wasn't checked."
+
+    p = ScraperPipeline(api_key="test-key")
+    p._robots = Unreadable()
+    p._brain = FakeBrain(['[{"name": "Item one"}]'])
+
+    result = asyncio.run(p.run("https://example.com", "name (string)"))
+
+    assert result["warnings"] == ["Couldn't read robots.txt on example.com, so it wasn't checked."]
+
+
+def test_same_text_and_fields_reuse_the_answer_instead_of_asking_again():
+    p = ScraperPipeline(api_key="test-key")
+    p._brain = FakeBrain(['[{"name": "Item one"}]'])
+    events = []
+    first = asyncio.run(p.run("https://example.com", "name (string)"))
+    # No replies are left: a second model call would raise IndexError.
+    second = asyncio.run(p.run("https://example.com", "name (string)", on_event=events.append))
+
+    assert second["data"] == first["data"] == [{"name": "Item one"}]
+    assert any(e["type"] == "cache_hit" for e in events)
+
+
+def test_a_different_schema_asks_again():
+    p = ScraperPipeline(api_key="test-key")
+    p._brain = FakeBrain(['[{"name": "Item one"}]', '[{"title": "Item one"}]'])
+
+    asyncio.run(p.run("https://example.com", "name (string)"))
+    second = asyncio.run(p.run("https://example.com", "title (string)"))
+
+    assert second["data"] == [{"title": "Item one"}]
+
+
+def test_a_reply_that_came_with_a_warning_is_not_cached():
+    p = ScraperPipeline(api_key="test-key")
+    p._brain = FakeBrain(['[{"name": "Item one"}, {"name": "Ite'])
+    first = asyncio.run(p.run("https://example.com", "name (string)"))
+    assert first["warnings"]
+
+    p._brain = FakeBrain(['[{"name": "Item one"}, {"name": "Item two"}]'])
+    second = asyncio.run(p.run("https://example.com", "name (string)"))
+
+    assert second["items_count"] == 2 and not second["warnings"]
+
+
+def test_cache_can_be_turned_off():
+    p = ScraperPipeline(api_key="test-key", use_cache=False)
+    p._brain = FakeBrain(['[{"name": "Item one"}]', '[{"name": "Item one"}]'])
+
+    asyncio.run(p.run("https://example.com", "name (string)"))
+    asyncio.run(p.run("https://example.com", "name (string)"))
+
+    assert p._cache is None and p._brain.replies == []
+
+
+def test_a_broken_cache_does_not_break_the_run():
+    class Broken:
+        def get(self, key):
+            raise OSError("disk full")
+
+        def set(self, key, value):
+            raise OSError("disk full")
+
+    p = ScraperPipeline(api_key="test-key")
+    p._cache = Broken()
+    p._brain = FakeBrain(['[{"name": "Item one"}]'])
+
+    assert asyncio.run(p.run("https://example.com", "name (string)"))["items_count"] == 1
+
+
+def test_a_page_read_again_for_being_short_does_not_get_the_cached_answer_back(monkeypatch):
+    # Run 1 caches a 3-item read of page 2 (both reads found 3). In run 2 the
+    # first read of page 2 is the cached 3; the re-read must still ask the model.
+    run_pages(monkeypatch, TWO_PAGES, [names("a", 20), names("b", 3), names("b", 3)], max_pages=2)
+    result, _ = run_pages(monkeypatch, TWO_PAGES, [names("c", 18)], max_pages=2)
+
+    assert result["items_count"] == 38

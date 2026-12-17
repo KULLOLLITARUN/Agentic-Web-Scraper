@@ -12,10 +12,12 @@ from typing import Any, Callable
 
 from scraper.navigator import Navigator
 from scraper.distiller import Distiller, wanted_attributes
-from scraper.brain import Brain
+from scraper.brain import Brain, PROMPT_VERSION, SYSTEM_PROMPT
+from scraper.cache import ExtractionCache
 from scraper.chunking import CHUNK_CHARS, merge_items, rest_after, split_text
 from scraper.locate import locate_records
 from scraper.pagination import find_next_page
+from scraper.robots import RobotsChecker
 from scraper.validator import SchemaMismatchError, Validator, ValidationError, fully_typed_fields
 
 logger = logging.getLogger("ai_scraper")
@@ -27,6 +29,14 @@ SHORT_PAGE_SHARE = 0.5
 SHORT_PAGE_MIN = 10
 #: Times the text after the last item is read again when more items follow it.
 MAX_REST_READS = 2
+
+
+def _open_cache() -> ExtractionCache | None:
+    try:
+        return ExtractionCache()
+    except Exception as e:  # e.g. a read-only folder: run without the cache
+        logger.warning("Extraction cache unavailable, continuing without it: %s", e)
+        return None
 
 
 class ScraperPipeline:
@@ -51,11 +61,18 @@ class ScraperPipeline:
         model: str | None = None,
         api_key: str | None = None,
         max_chars: int | None = None,
+        use_cache: bool = True,
+        respect_robots: bool = True,
     ) -> None:
         self.max_retries = max_retries
         self._distiller = Distiller(max_chars) if max_chars else Distiller()
         self._brain = Brain(api_key=api_key, model=model)
         self._validator = Validator()
+        self._robots = RobotsChecker() if respect_robots else None
+        self._cache = _open_cache() if use_cache else None
+        #: While True the cache is written but not read: a page read again because
+        #: the first read found too little must not get the same answer back.
+        self._refresh = False
         #: The step currently running (fetch, distill, infer, validate, done).
         self.step = "idle"
         self._on_event: Callable[[dict[str, Any]], None] | None = None
@@ -152,6 +169,10 @@ class ScraperPipeline:
                 visited.add(page_url)
                 prefix = f"Page {page}: " if multi else ""
                 try:
+                    if self._robots is not None:
+                        unchecked = await self._robots.check(page_url)
+                        if unchecked:
+                            self._warn(warnings, unchecked)
                     usual = min(page_counts) if page_counts and min(page_counts) >= SHORT_PAGE_MIN else None
                     data, raw_html, page_warnings = await self._scrape_page(
                         nav, page_url, page, max_pages, schema_description,
@@ -300,12 +321,15 @@ class ScraperPipeline:
         if usual and len(data) < usual * SHORT_PAGE_SHARE:
             logger.info("Only %d records (earlier pages had %d+); reading the page again.", len(data), usual)
             second = list(base)
+            self._refresh = True
             try:
                 again = await read(second)
                 if len(again) > len(data):
                     data, warnings = again, second
             except Exception as e:  # keep the first result
                 logger.warning("Second read failed: %s", e)
+            finally:
+                self._refresh = False
             if len(data) < usual * SHORT_PAGE_SHARE:
                 warnings.append(
                     f"Only {len(data)} records here, while earlier pages had {usual} or more, even after "
@@ -386,6 +410,47 @@ class ScraperPipeline:
         return items
 
     async def _extract(
+        self,
+        cleaned: str,
+        schema_description: str,
+        expect_list: bool,
+        warnings: list[str],
+        part: tuple[int, int] | None = None,
+    ) -> Any:
+        """:meth:`_ask_model`, with the answer kept on disk and reused for the same text and fields.
+
+        Only a clean answer is stored: one that came with a warning (a backup
+        model answered, the reply was cut off, values didn't match) is not,
+        so a poor result is never served again once the main model is back.
+        """
+        if self._cache is None:
+            return await self._ask_model(cleaned, schema_description, expect_list, warnings, part)
+
+        key = ExtractionCache.key(
+            text=cleaned, schema=schema_description, expect_list=expect_list, part=part,
+            model=getattr(self._brain, "preferred_model", ""), prompt=f"{PROMPT_VERSION}:{SYSTEM_PROMPT}",
+        )
+        hit = None
+        if not self._refresh:
+            try:
+                hit = await asyncio.to_thread(self._cache.get, key)
+            except Exception as e:  # a broken cache must not break a run
+                logger.warning("Cache read failed: %s", e)
+        if hit is not None:
+            logger.info("Cache hit: reusing an earlier answer for the same text and fields.")
+            self._emit("cache_hit", **({"part": part[0], "parts": part[1]} if part else {}))
+            return hit
+
+        before = len(warnings)
+        data = await self._ask_model(cleaned, schema_description, expect_list, warnings, part)
+        if len(warnings) == before:
+            try:
+                await asyncio.to_thread(self._cache.set, key, data)
+            except Exception as e:
+                logger.warning("Cache write failed: %s", e)
+        return data
+
+    async def _ask_model(
         self,
         cleaned: str,
         schema_description: str,

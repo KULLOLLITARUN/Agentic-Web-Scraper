@@ -76,6 +76,8 @@ async def run_scrape(
     output_file: str | None,
     expect_list: bool,
     max_pages: int = 1,
+    use_cache: bool = True,
+    respect_robots: bool = True,
 ) -> None:
     """
     Execute the AI scraping pipeline and display results via Rich output.
@@ -94,6 +96,10 @@ async def run_scrape(
         Whether the extracted result is expected to be a list of items.
     max_pages : int
         Follow "next page" links up to this many pages.
+    use_cache : bool
+        Reuse earlier answers for the same page text and fields.
+    respect_robots : bool
+        Stop when the site's robots.txt asks bots not to read the page.
     """
     print_banner()
     console.print(Rule("Starting Extraction Pipeline"))
@@ -123,7 +129,9 @@ async def run_scrape(
             transient=True,
         ) as progress:
             progress.add_task("Running AI extraction pipeline...", total=None)
-            result = await ScraperPipeline(max_retries=max_retries).run(
+            result = await ScraperPipeline(
+                max_retries=max_retries, use_cache=use_cache, respect_robots=respect_robots
+            ).run(
                 url, schema, expect_list=expect_list, max_pages=max_pages
             )
 
@@ -235,6 +243,16 @@ def main() -> None:
         help="Set if the result is not expected to be a list.",
     )
     parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Ask the model again even if the same text and fields were read before.",
+    )
+    parser.add_argument(
+        "--ignore-robots",
+        action="store_true",
+        help="Don't check robots.txt. Only for sites you have permission to scrape.",
+    )
+    parser.add_argument(
         "--log-level",
         default="WARNING",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
@@ -256,6 +274,8 @@ def main() -> None:
             output_file=args.output,
             expect_list=not args.no_list,
             max_pages=args.pages,
+            use_cache=not args.no_cache,
+            respect_robots=not args.ignore_robots,
         )
     )
 

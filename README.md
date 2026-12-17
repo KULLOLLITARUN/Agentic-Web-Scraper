@@ -47,6 +47,7 @@ Type a sentence: **From** `books.toscrape.com` **get** `every book with its titl
 - **Long pages.** Long text is read in overlapping parts and merged. If the model stops before the end of a list (it can skip a run of look-alike items), the rest of the page is read again.
 - **Work with the results.** Filter and sort any field; export CSV, Excel (.xlsx) or JSON. Exports follow the filter and sort.
 - **Come back to it.** Run history (last 25 runs) and saved requests you can run again in one click, both kept in your browser.
+- **Polite and cheap.** Reads each site's `robots.txt` and stops if the page is disallowed. Reading the same page text for the same fields again reuses the saved answer instead of spending model tokens. Answers that came with a warning are never saved.
 - **Honest about gaps.** Notes say when text was cut off, the model's reply hit its length limit, a backup model answered, or a page came back with far fewer records than the others.
 
 It works on any kind of list: products, stories, quotes, listings, tables, search results.
@@ -155,6 +156,8 @@ Optional fields:
 | `max_retries` | `3` | attempts when typed fields don't match |
 | `max_chars` | `40000` | page text read in total (long pages go in parts) |
 | `headless` | `true` | `false` shows the browser window |
+| `respect_robots` | `true` | read the site's `robots.txt` and stop if it disallows the page; `false` skips the check (only with the site's permission) |
+| `use_cache` | `true` | reuse the answer when the same page text and fields were read before (kept 7 days in `.cache/`) |
 | `api_key` | from `.env` | use another key for this request |
 
 **Streaming.** `POST /scrape/stream` takes the same body and returns one JSON event per line as the run goes: `step`, `retry`, `part_done`, `loaded_more`, `page_done`, `warning`, `screenshot`, `highlights`, then `result` or `error`. The app is built on this. Closing the connection stops the run.
@@ -190,7 +193,7 @@ python cli.py https://quotes.toscrape.com -s "Each quote: text (string), author 
 
 ## Responsible use
 
-Only scrape sites you're allowed to. Respect each site's terms, `robots.txt` and rate limits, and don't collect personal data without a lawful basis.
+Only scrape sites you're allowed to. Markpull checks `robots.txt` by default; still respect each site's terms and rate limits, and don't collect personal data without a lawful basis.
 
 ---
 

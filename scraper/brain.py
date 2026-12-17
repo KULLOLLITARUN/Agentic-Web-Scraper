@@ -23,6 +23,10 @@ SYSTEM_PROMPT = (
     "No markdown fences, no explanation, no thinking blocks, just raw JSON."
 )
 
+# Bump when the prompt text or how a reply is requested changes, so cached
+# results from the old wording aren't reused (scraper.cache includes it in its key).
+PROMPT_VERSION = 1
+
 # Multi-model pool with auto-failover.
 # openai/gpt-oss-120b has much higher token throughput than qwen's 1000 OTPM ceiling.
 MODELS = [

@@ -172,6 +172,16 @@ class ScrapeRequest(BaseModel):
     )
 
 
+    use_cache: bool = Field(
+        default=True,
+        description="Reuse an earlier answer when the same page text and fields were read before.",
+    )
+    respect_robots: bool = Field(
+        default=True,
+        description="Check the site's robots.txt and stop if it asks bots not to read the page.",
+    )
+
+
 class ScrapeResponse(BaseModel):
     """Response body returned by the /scrape endpoint."""
 
@@ -321,6 +331,8 @@ def _build_pipeline(request: ScrapeRequest) -> ScraperPipeline:
         model=request.model or None,
         api_key=request.api_key or None,
         max_chars=request.max_chars,
+        use_cache=request.use_cache,
+        respect_robots=request.respect_robots,
     )
 
 

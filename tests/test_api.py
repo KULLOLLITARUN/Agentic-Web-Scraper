@@ -47,11 +47,15 @@ def test_settings_are_passed_to_pipeline(client):
             "model": "openai/gpt-oss-20b",
             "api_key": "k",
             "max_chars": 30000,
+            "use_cache": False,
+            "respect_robots": False,
         },
     )
 
     assert r.status_code == 200
     assert FakePipeline.last_kwargs == {
+        "use_cache": False,
+        "respect_robots": False,
         "max_retries": 3,
         "model": "openai/gpt-oss-20b",
         "api_key": "k",
@@ -192,3 +196,10 @@ def test_stream_error_event_is_sanitised(client):
 
     error = [e for e in events if e["type"] == "error"][0]
     assert "qwen" not in error["message"]
+
+
+def test_cache_and_robots_checks_are_on_by_default(client):
+    client.post("/scrape", json={"url": "https://example.com", "instruction": "x"})
+
+    assert FakePipeline.last_kwargs["use_cache"] is True
+    assert FakePipeline.last_kwargs["respect_robots"] is True
