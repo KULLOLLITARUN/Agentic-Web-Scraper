@@ -69,6 +69,28 @@ def test_all_empty_items_raises(v):
         v.run_all("[{}, null]")
 
 
+def test_records_whose_values_are_all_blank_count_as_empty(v):
+    reply = '[{"name": null, "price": ""}, {"name": "  ", "tags": []}, {"name": "Ann", "price": null}]'
+    assert v.run_all(reply) == [{"name": "Ann", "price": None}]
+
+
+def test_a_reply_of_only_blank_records_is_asked_again(v):
+    with pytest.raises(ValidationError, match="empty"):
+        v.run_all('[{"name": null}, {"name": ""}, {"name": null}]')
+
+
+def test_zero_and_false_are_answers_not_blanks(v):
+    assert v.run_all('[{"n": 0, "ok": false}]') == [{"n": 0, "ok": False}]
+
+
+def test_blank_nested_values_are_blank_but_nested_data_is_not(v):
+    assert v.run_all('[{"a": {"b": null}}, {"a": {"b": "x"}}]') == [{"a": {"b": "x"}}]
+
+
+def test_allow_empty_also_drops_blank_records(v):
+    assert v.run_all('[{"name": null}]', allow_empty=True) == []
+
+
 # ── Field checking ──────────────────────────────────────────────────────────
 
 
@@ -105,8 +127,10 @@ def test_unambiguous_values_are_converted(v):
 
 
 def test_null_is_always_allowed(v):
-    data = v.run_all('[{"points": null}]', schema_description="points (int)")
-    assert data == [{"points": None}]
+    data = v.run_all('[{"title": "x", "points": null}]', schema_description="points (int)")
+    assert data == [{"title": "x", "points": None}]
+    # a single record may be null throughout; only a list of such records is "no data"
+    assert v.run_all('{"points": null}', expect_list=False, schema_description="points (int)") == {"points": None}
 
 
 @pytest.mark.parametrize(
