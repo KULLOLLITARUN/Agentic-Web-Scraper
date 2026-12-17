@@ -30,6 +30,9 @@ logger = logging.getLogger("ai_scraper")
 
 #: How page text is given to the model: one line per text node, or markdown-lite.
 PAGE_FORMATS = ("text", "markdown")
+#: Who reads each page: the model every time; the model first and then learned
+#: selectors; or only selectors saved earlier, with no model at all.
+READ_MODES = ("model", "hybrid", "selectors")
 
 # A later page with fewer records than this share of the smallest earlier
 # page (when earlier pages had at least SHORT_PAGE_MIN each) is read once
@@ -82,23 +85,33 @@ class ScraperPipeline:
         respect_robots: bool = True,
         page_format: str = "text",
         learn_selectors: bool = False,
+        read_mode: str | None = None,
     ) -> None:
         self.max_retries = max_retries
+        #: ``learn_selectors=True`` is the older way to ask for "hybrid".
+        self._mode = read_mode or ("hybrid" if learn_selectors else "model")
+        if self._mode not in READ_MODES:
+            raise ValueError(f"Unknown read_mode {self._mode!r}; use one of {', '.join(READ_MODES)}.")
         if page_format not in PAGE_FORMATS:
             raise ValueError(f"Unknown page_format {page_format!r}; use one of {', '.join(PAGE_FORMATS)}.")
         self._markdown = page_format == "markdown"
         self._distiller = Distiller(max_chars) if max_chars else Distiller()
-        self._brain = Brain(api_key=api_key, model=model)
+        # Reading with saved selectors needs no model, so it needs no API key either.
+        self._brain = Brain(api_key=api_key, model=model) if self._mode != "selectors" else None
         self._validator = Validator()
         self._robots = RobotsChecker() if respect_robots else None
         self._cache = _open_cache() if use_cache else None
         #: Learned selectors per site and request; None unless learn_selectors is on.
-        self._wrappers = _open_wrappers() if learn_selectors else None
+        self._wrappers = _open_wrappers() if self._mode != "model" else None
         #: Pages of the last run that were read with learned selectors, without the model.
         self.selector_pages: list[int] = []
         #: Set between reading a page with learned selectors and learning from the model's answer.
         self._spot: list[Any] | None = None
         self._stale: Wrapper | None = None
+        #: Why the last page was not read with saved selectors (for the "selectors" mode's error).
+        self._why_not: str | None = None
+        #: Why no selectors were saved from the model's last answer, when it was not possible.
+        self.selector_notice: str | None = None
         #: While True the cache is written but not read: a page read again because
         #: the first read found too little must not get the same answer back.
         self._refresh = False
@@ -183,6 +196,12 @@ class ScraperPipeline:
         self._on_event = on_event
         self._screenshots = screenshots
         self.selector_pages = []
+        self.selector_notice = None
+        if self._mode == "selectors":
+            if not expect_list:
+                raise ValueError("Saved selectors only read lists of records. Use Hybrid or Model for a single record.")
+            if self._wrappers is None:
+                raise RuntimeError("Saved selectors are not available (the selector store could not be opened).")
         max_pages = max_pages if expect_list else 1
         multi = max_pages > 1
 
@@ -241,6 +260,8 @@ class ScraperPipeline:
             "pages_scraped": pages_scraped,
             "warnings": warnings,
             "selector_pages": list(self.selector_pages),
+            "read_mode": self._mode,
+            "selector_notice": self.selector_notice,
         }
 
     def _emit_highlights(self, page: int, first: int, records: list[Any]) -> None:
@@ -315,6 +336,8 @@ class ScraperPipeline:
         read = await self._read_with_selectors(raw_html, url, page, schema_description, expect_list, usual)
         if read is not None:
             return read, raw_html, []
+        if self._mode == "selectors":
+            raise RuntimeError(self._selectors_only_message())
 
         # ── Step 2: Distil ───────────────────────────────────────────────────
         logger.info("[2/5] Distiller: Cleaning HTML (%d chars raw)", len(raw_html))
@@ -396,6 +419,17 @@ class ScraperPipeline:
                 return None, f"values did not pass the field checks ({e})"
         return records, why
 
+    def _selectors_only_message(self) -> str:
+        if self._why_not is None:
+            return (
+                "There are no saved selectors for this site and these fields. Read the page once in Hybrid "
+                "mode (it saves them), with the same fields, then use Saved selectors only."
+            )
+        return (
+            f"The saved selectors don't fit this page: {self._why_not}. The site may have changed; "
+            "read it again in Hybrid mode to learn them again."
+        )
+
     async def _read_with_selectors(
         self,
         raw_html: str,
@@ -413,6 +447,7 @@ class ScraperPipeline:
         """
         self._spot = None
         self._stale = None
+        self._why_not = None
         if self._wrappers is None or not expect_list:
             return None
         key = WrapperStore.key(url, schema_description)
@@ -430,6 +465,7 @@ class ScraperPipeline:
                     self._emit("selectors_rolled_back", page=page)
             if records is None:
                 wrapper.rejects += 1
+                self._why_not = why
                 self._stale = wrapper
                 await asyncio.to_thread(self._wrappers.set, key, wrapper)
                 logger.info("Learned selectors not used on page %d: %s", page, why)
@@ -437,7 +473,7 @@ class ScraperPipeline:
                 return None
             wrapper.uses += 1
             await asyncio.to_thread(self._wrappers.set, key, wrapper)
-            if wrapper.uses % SPOT_CHECK_EVERY == 0:
+            if self._mode == "hybrid" and wrapper.uses % SPOT_CHECK_EVERY == 0:  # a check needs the model
                 logger.info("Page %d: checking the learned selectors against the model.", page)
                 self._spot, self._stale = records, wrapper
                 self._emit("selectors_check", page=page)
@@ -445,6 +481,7 @@ class ScraperPipeline:
         except Exception as e:  # a broken store must not break a run
             logger.warning("Selector store failed: %s", e)
             self._spot = self._stale = None
+            self._why_not = f"the selector store failed ({e})"
             return None
         logger.info("Page %d read with learned selectors (%d records, no model call).", page, len(records))
         self.selector_pages.append(page)
@@ -483,8 +520,11 @@ class ScraperPipeline:
                     wrapper.replacing(old)  # a layout change: keep the old one in case this was a one-off page
                 await asyncio.to_thread(self._wrappers.set, key, wrapper)
                 logger.info("Learned selectors for later pages (%d fields).", len(wrapper.fields))
+                self.selector_notice = None
                 return
             logger.info("No selectors learned: %s", why)
+            self.selector_notice = why
+            self._emit("selectors_not_saved", page=page, reason=why)
             if old is not None and (checked is not None or old.failing):
                 await asyncio.to_thread(self._wrappers.delete, key)  # it gave wrong values, or keeps not fitting
             # otherwise keep the old selectors: this page may just have been unusual

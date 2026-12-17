@@ -81,6 +81,7 @@ async def run_scrape(
     browser: str = "chromium",
     page_format: str = "text",
     learn_selectors: bool = False,
+    read_mode: str | None = None,
 ) -> None:
     """
     Execute the AI scraping pipeline and display results via Rich output.
@@ -106,7 +107,10 @@ async def run_scrape(
     page_format : str
         "text" (default) or "markdown": how page text is given to the model.
     learn_selectors : bool
-        Learn selectors from the model's answer and read later pages without it.
+        Same as read_mode "hybrid".
+    read_mode : str | None
+        "model" (default), "hybrid" (the model reads page 1 and learns selectors for the rest) or
+        "selectors" (only selectors saved by an earlier hybrid run, no model, no API key).
     browser : str
         "chromium" (default) or "camoufox", a stealth Firefox for sites that block Chromium.
     """
@@ -140,7 +144,7 @@ async def run_scrape(
             progress.add_task("Running AI extraction pipeline...", total=None)
             result = await ScraperPipeline(
                 max_retries=max_retries, use_cache=use_cache, respect_robots=respect_robots,
-                page_format=page_format, learn_selectors=learn_selectors,
+                page_format=page_format, learn_selectors=learn_selectors, read_mode=read_mode,
             ).run(
                 url, schema, expect_list=expect_list, max_pages=max_pages, browser=browser
             )
@@ -270,11 +274,19 @@ def main() -> None:
         help="How page text is given to the model (default: text).",
     )
     parser.add_argument(
+        "--mode",
+        dest="read_mode",
+        default=None,
+        choices=["model", "hybrid", "selectors"],
+        help="Who reads each page. model (default): the model reads every page. hybrid: the model reads "
+             "page 1, learns selectors from its answer and reads the rest with them. selectors: only "
+             "selectors saved by an earlier hybrid run, with no model call (no API key needed).",
+    )
+    parser.add_argument(
         "--learn",
         dest="learn_selectors",
         action="store_true",
-        help="Learn selectors from the model's answer on a page and read later pages with them, "
-             "without the model. Falls back to the model when a page doesn't fit.",
+        help="Same as --mode hybrid.",
     )
     parser.add_argument(
         "--no-cache",
@@ -313,6 +325,7 @@ def main() -> None:
             browser=args.browser,
             page_format=args.page_format,
             learn_selectors=args.learn_selectors,
+            read_mode=args.read_mode,
         )
     )
 

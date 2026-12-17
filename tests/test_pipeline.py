@@ -832,3 +832,128 @@ def test_nothing_is_learned_from_an_answer_that_came_with_a_warning(monkeypatch)
 
     assert any("cut off" in w for w in result["warnings"])  # page 1 was cut short
     assert result["selector_pages"] == [3]  # learned from page 2, not from the warned page 1
+
+
+# ── read modes ───────────────────────────────────────────────────────────────
+
+
+def run_mode(monkeypatch, mode, pages=JOBS, replies=(), max_pages=3, expect_list=True):
+    PagedNavigator.pages = pages
+    monkeypatch.setattr(pipeline_module, "Navigator", PagedNavigator)
+    p = ScraperPipeline(api_key="test-key", read_mode=mode)
+    p._brain = FakeBrain(replies) if mode != "selectors" else None
+    events = []
+    result = asyncio.run(p.run("https://site.test/1", FIELDS, expect_list=expect_list, on_event=events.append, max_pages=max_pages))
+    return result, events
+
+
+def learn_first(monkeypatch, pages=JOBS):
+    """A hybrid run that saves selectors for the site."""
+    return run_mode(monkeypatch, "hybrid", pages, [json.dumps(records(A))], max_pages=1)
+
+
+def test_the_old_learn_selectors_flag_means_hybrid_and_modes_are_checked():
+    assert ScraperPipeline(api_key="k", learn_selectors=True)._mode == "hybrid"
+    assert ScraperPipeline(api_key="k")._mode == "model"
+    assert ScraperPipeline(api_key="k", read_mode="hybrid", learn_selectors=False)._mode == "hybrid"
+    with pytest.raises(ValueError, match="read_mode"):
+        ScraperPipeline(api_key="k", read_mode="offline")
+
+
+def test_saved_selectors_read_every_page_with_no_model_and_no_api_key(monkeypatch):
+    learn_first(monkeypatch)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    PagedNavigator.pages = JOBS
+    monkeypatch.setattr(pipeline_module, "Navigator", PagedNavigator)
+    p = ScraperPipeline(read_mode="selectors")  # no api_key at all
+    assert p._brain is None
+    result = asyncio.run(p.run("https://site.test/1", FIELDS, max_pages=3))
+
+    assert result["data"] == records(A) + records(B) + records(C)
+    assert result["selector_pages"] == [1, 2, 3]
+    assert result["read_mode"] == "selectors" and result["warnings"] == []
+
+
+def test_selectors_only_never_asks_the_model_to_check_them(monkeypatch):
+    learn_first(monkeypatch)
+    monkeypatch.setattr(pipeline_module, "SPOT_CHECK_EVERY", 1)  # hybrid would check every page
+    result, events = run_mode(monkeypatch, "selectors")
+
+    assert result["selector_pages"] == [1, 2, 3]
+    assert not [e for e in events if e["type"] == "selectors_check"]
+
+
+def test_selectors_only_says_what_to_do_when_nothing_is_saved(monkeypatch):
+    with pytest.raises(RuntimeError, match="no saved selectors.*Hybrid"):
+        run_mode(monkeypatch, "selectors")
+
+
+def test_selectors_only_does_not_use_selectors_saved_for_other_fields(monkeypatch):
+    learn_first(monkeypatch)
+    PagedNavigator.pages = JOBS
+    monkeypatch.setattr(pipeline_module, "Navigator", PagedNavigator)
+    p = ScraperPipeline(read_mode="selectors")
+    with pytest.raises(RuntimeError, match="no saved selectors"):
+        asyncio.run(p.run("https://site.test/1", "name (string)", max_pages=1))
+
+
+def test_selectors_only_stops_on_a_first_page_that_does_not_fit(monkeypatch):
+    learn_first(monkeypatch)
+    site = {"https://site.test/1": jobs_page(A, cls="redesigned")}
+    with pytest.raises(RuntimeError, match="don't fit this page.*Hybrid"):
+        run_mode(monkeypatch, "selectors", site)
+
+
+def test_selectors_only_keeps_earlier_pages_when_a_later_one_does_not_fit(monkeypatch):
+    learn_first(monkeypatch)
+    site = dict(JOBS)
+    site["https://site.test/2"] = jobs_page(B, "3", cls="redesigned")
+    result, _ = run_mode(monkeypatch, "selectors", site)
+
+    assert result["data"] == records(A)
+    assert result["selector_pages"] == [1]
+    assert any("Stopped after page 1" in w and "don't fit" in w for w in result["warnings"])
+
+
+def test_selectors_only_reads_lists_only(monkeypatch):
+    with pytest.raises(ValueError, match="lists"):
+        run_mode(monkeypatch, "selectors", expect_list=False)
+
+
+def test_hybrid_mode_behaves_like_learn_selectors(monkeypatch):
+    result, _ = run_mode(monkeypatch, "hybrid", JOBS, [json.dumps(records(A))])
+    assert result["selector_pages"] == [2, 3] and result["read_mode"] == "hybrid"
+
+
+def test_model_mode_never_reads_with_selectors(monkeypatch):
+    run_mode(monkeypatch, "hybrid", JOBS, [json.dumps(records(A))])  # selectors are saved now
+    replies = [json.dumps(records(x)) for x in (A, B, C)]
+    result, _ = run_mode(monkeypatch, "model", JOBS, replies)
+
+    assert result["selector_pages"] == [] and result["read_mode"] == "model"
+
+
+def test_the_reason_selectors_were_not_saved_is_reported(monkeypatch):
+    invented = json.dumps([{"name": f"made up {i}", "n": i} for i in range(4)])
+    result, events = run_mode(monkeypatch, "hybrid", JOBS, [invented], max_pages=1)
+
+    assert result["selector_pages"] == []
+    assert "no repeated block" in result["selector_notice"]
+    assert [e["reason"] for e in events if e["type"] == "selectors_not_saved"] == [result["selector_notice"]]
+
+
+def test_a_yes_no_field_is_the_reason_given_when_selectors_cannot_be_saved(monkeypatch):
+    PagedNavigator.pages = JOBS
+    monkeypatch.setattr(pipeline_module, "Navigator", PagedNavigator)
+    p = ScraperPipeline(api_key="k", read_mode="hybrid")
+    p._brain = FakeBrain([json.dumps([dict(r, ok=True) for r in records(A)])])
+    result = asyncio.run(p.run("https://site.test/1", FIELDS + ", ok (boolean)", max_pages=1))
+
+    assert "yes/no" in result["selector_notice"]
+
+
+def test_there_is_no_notice_when_selectors_were_saved_or_not_asked_for(monkeypatch):
+    saved, _ = run_mode(monkeypatch, "hybrid", JOBS, [json.dumps(records(A))], max_pages=1)
+    assert saved["selector_notice"] is None
+    model, _ = run_mode(monkeypatch, "model", JOBS, [json.dumps(records(A))], max_pages=1)
+    assert model["selector_notice"] is None

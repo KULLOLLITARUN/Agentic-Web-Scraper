@@ -151,8 +151,16 @@ function Progress({ state }) {
   );
 }
 
+const aboutSavedSelectors = (message) => /saved selectors/i.test(message);
+
 function suggestions(step, message) {
   const m = message.toLowerCase();
+  if (aboutSavedSelectors(message)) {
+    return [
+      'Set “How pages are read” to Hybrid and run once with the same fields; that saves the selectors.',
+      'Selectors are kept per site and per request, so the address and the fields need to match.',
+    ];
+  }
   const tips = [];
   if (m.includes('/scrape/stream') || m.includes('failed to fetch') || m.includes('networkerror')) tips.push('Is the backend running? Start it with start.bat, or check the backend URL in Settings.');
   if (m.includes('api key') || m.includes('401') || m.includes('authentication')) tips.push('Check the API key in .env, or paste one in Settings.');
@@ -234,7 +242,9 @@ function Results({ state, onRerun, onOpenSettings, focus, onFocus, onPick }) {
       <div className="flex flex-wrap gap-x-[18px] gap-y-1.5 mt-4 mb-3.5 text-[13px] text-muted">
         <span><b className="font-mono font-medium text-fg">{result.pages}</b> {result.pages === 1 ? 'page' : 'pages'}</span>
         <span><b className="font-mono font-medium text-fg">{result.elapsed}s</b></span>
-        {result.selectorPages?.length > 0 && <span><b className="font-mono font-medium text-fg">{result.selectorPages.length}</b> of {result.pages} pages read without the model</span>}
+        {result.selectorPages?.length > 0 && (result.selectorPages.length === result.pages
+          ? <span>{result.pages === 1 ? 'read' : <>all <b className="font-mono font-medium text-fg">{result.pages}</b> pages read</>} without the model</span>
+          : <span><b className="font-mono font-medium text-fg">{result.selectorPages.length}</b> of {result.pages} pages read without the model</span>)}
         {fill != null && <span><b className="font-mono font-medium text-fg">{Math.round(fill * 100)}%</b> fields filled</span>}
         {retries > 0 && <span><b className="font-mono font-medium text-fg">{retries}</b> asked again</span>}
         {fallbackModel && <span className="text-warn">backup model used</span>}
@@ -248,6 +258,13 @@ function Results({ state, onRerun, onOpenSettings, focus, onFocus, onPick }) {
           {n.action === 'settings' && <button onClick={onOpenSettings} className="underline underline-offset-2">Raise the limit</button>}
         </div>
       ))}
+      {result.selectorNotice && (
+        <div className="border-l-[3px] border-pencil bg-pencil/[.07] px-3 py-2 text-[13px] mb-2 rounded-r">
+          <span className="font-serif italic text-[17px] text-pencil mr-1">note:</span>
+          <b className="font-semibold">Selectors weren't saved</b> for this request: {result.selectorNotice}.{' '}
+          A selector can only read what the page shows as it is. A yes/no, or a number worked out from a word, needs the model, so ask for the text or number as written.
+        </div>
+      )}
 
       <div className="flex flex-wrap justify-between items-center gap-2 mt-3.5 mb-2.5">
         <div role="tablist" className="inline-flex border border-line2 rounded-md overflow-hidden">
@@ -371,7 +388,7 @@ export default function FoundPanel({ state, onRerun, onOpenSettings, onPickExamp
   if (status === 'error' && error) {
     return (
       <div className="border border-pencil rounded-md bg-surface px-5 py-5">
-        <div className="font-mono text-xs text-pencil">stopped at “{STEP_NAME[error.step]?.toLowerCase()}” · {error.elapsed.toFixed(1)}s</div>
+        <div className="font-mono text-xs text-pencil">{aboutSavedSelectors(error.message) ? 'stopped' : `stopped at “${STEP_NAME[error.step]?.toLowerCase()}”`} · {error.elapsed.toFixed(1)}s</div>
         <div className="font-serif text-[30px] leading-tight my-1.5">That didn't work.</div>
         <p className="text-muted text-sm break-words m-0">{error.message}</p>
         <ol className="list-decimal pl-5 text-sm text-muted mt-3 space-y-1">{suggestions(error.step, error.message).map((t) => <li key={t}>{t}</li>)}</ol>

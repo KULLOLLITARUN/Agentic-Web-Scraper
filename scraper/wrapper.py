@@ -43,6 +43,8 @@ MIN_FIELD_AGREEMENT = 0.8
 FILL_SLACK = 0.8
 #: Records used to vote for a field's selector (voting over all would be slow).
 VOTERS = 12
+#: Selectors tried per field, most voted first.
+MAX_CANDIDATES = 30
 #: Every this many accepted reads, the model reads the page too and the two answers are compared.
 SPOT_CHECK_EVERY = 10
 #: Share of values that must agree in that comparison, or the wrapper is dropped.
@@ -123,6 +125,34 @@ def _same(read: Any, wanted: Any, kind: str) -> bool:
         except (TypeError, ValueError):
             return False
     return read is not None and _norm(read) == _norm(wanted)
+
+
+_ELLIPSES = ("...", "\u2026")
+#: Fewest characters before an ellipsis that say which longer text it was cut from.
+_MIN_CUT_HEAD = 8
+
+
+def _cut_head(value: Any) -> str | None:
+    """The text before a trailing ellipsis, or None.
+
+    Sites show long titles cut off ("Sapiens: A Brief History ...") and keep the
+    whole text in an attribute, and a model copies what it sees.
+    """
+    if isinstance(value, str):
+        text = value.rstrip()
+        for dots in _ELLIPSES:
+            if text.endswith(dots):
+                head = _norm(text[: -len(dots)])
+                return head if len(head) >= _MIN_CUT_HEAD else None
+    return None
+
+
+def _agrees(read: Any, wanted: Any, kind: str) -> bool:
+    """:func:`_same`, but a value the model left cut off with "..." agrees with a longer text that begins the same."""
+    if _same(read, wanted, kind):
+        return True
+    head = _cut_head(wanted) if kind == "str" else None
+    return bool(head and read is not None and _norm(read).startswith(head) and len(_norm(read)) > len(head))
 
 
 def _kind_of(value: Any) -> str:
@@ -207,7 +237,7 @@ def _holders(block: Tag, value: Any, kind: str) -> list[tuple[Tag, str]]:
             if kind in ("num", "int"):
                 if _same(_number(read), value, "num"):
                     hits.append((el, getter))
-            elif _norm(read) == _norm(value):
+            elif _agrees(read, value, kind):
                 hits.append((el, getter))
         classes = el.get("class", [])
         if kind == "str" and value and _norm(value) in [_norm(c) for c in classes]:
@@ -289,8 +319,10 @@ def learn(html: str, records: list[Any], types: dict[str, str] | None = None) ->
                     for sel in _selectors_for(el, block):
                         votes[(sel, getter)] += 1
         chosen: tuple[float, str, str] | None = None
-        for (sel, getter), _count in sorted(votes.items(), key=lambda kv: (-kv[1], len(kv[0][0]))):
-            agree = 0
+        chosen_key: tuple[float, int] = (-1.0, -1)
+        ranked = sorted(votes.items(), key=lambda kv: (-kv[1], len(kv[0][0])))
+        for (sel, getter), _count in ranked[:MAX_CANDIDATES]:
+            agree = length = 0
             for rec, block in pairs:
                 value, got = rec.get(name), _read(block, {"sel": sel, "get": getter, "type": kind})
                 if _empty(value):
@@ -298,11 +330,14 @@ def learn(html: str, records: list[Any], types: dict[str, str] | None = None) ->
                 elif kind == "list":
                     agree += sorted(_norm(x) for x in got) == sorted(_norm(x) for x in value)
                 else:
-                    agree += _same(_number(got) if kind in ("num", "int") else got, value, kind)
+                    agree += _agrees(_number(got) if kind in ("num", "int") else got, value, kind)
+                    length += len(_norm(got)) if kind == "str" and got else 0
             share = agree / n
-            if chosen is None or share > chosen[0] + 1e-9:
-                chosen = (share, sel, getter)
-            if share >= 0.999:
+            # Most agreement first; among equals, the fuller text (the attribute over its cut-off display).
+            key = (round(share, 6), length)
+            if key > chosen_key:
+                chosen, chosen_key = (share, sel, getter), key
+            if share >= 0.999 and kind != "str":
                 break
         if chosen is None or chosen[0] < MIN_FIELD_AGREEMENT:
             return None, f'no selector reads "{name}" the way the model did'
@@ -365,7 +400,7 @@ def agreement(wrapper: Wrapper, read: list[dict[str, Any]], model: list[Any]) ->
             elif kind == "list":
                 same += isinstance(b, list) and sorted(_norm(x) for x in a) == sorted(_norm(x) for x in b)
             else:
-                same += _same(a, b, kind)
+                same += _agrees(a, b, kind)
     return same / total
 
 

@@ -210,3 +210,71 @@ def test_agreement_treats_missing_and_empty_as_the_same_and_extra_records_as_wro
     assert agreement(w, a, b) == 1.0
     assert agreement(w, a, b[:4]) == pytest.approx(4 / 5)  # one record the other side lacks
     assert agreement(w, [], []) == 1.0
+
+
+# ── text the page shows cut off ──────────────────────────────────────────────
+
+LONG = [
+    "Sapiens: A Brief History of Humankind",
+    "Short one",
+    "The Dirty Little Secrets of Getting Your Dream Job",
+    "Chase Me (Paris Nights #2)",
+    "Birdsong: A Story in Pictures and Words",
+    "Tiny",
+]
+
+
+def cut(title):
+    return title if len(title) <= 24 else title[:21].rstrip() + " ..."
+
+
+def cut_page(titles, prices=None):
+    cards = "".join(
+        f'<article class="book"><h3><a href="/b/{i}" title="{t}">{cut(t)}</a></h3><p class="cost">£{(prices or [1.5 + i for i in range(len(titles))])[i]:.2f}</p></article>'
+        for i, t in enumerate(titles)
+    )
+    return f"<html><body>{cards}</body></html>"
+
+
+CUT_TYPES = {"title": "string", "price": "float"}
+
+
+def test_a_title_the_model_copied_cut_off_is_read_in_full_from_the_attribute():
+    # the model wrote what the page shows: "Sapiens: A Brief ...", with the full title only in the attribute
+    recs = [{"title": cut(t), "price": 1.5 + i} for i, t in enumerate(LONG)]
+    wrapper, why = learn(cut_page(LONG), recs, CUT_TYPES)
+    assert wrapper is not None, why
+    assert wrapper.fields["title"]["get"] == "attr:title"
+
+    other = ["Foolproof Preserving: A Guide to Small Batch Jams", "Ok", "A Very Long Title Indeed, Truly Long"]
+    got, why = apply(cut_page(other + ["Four four four four four four"]), wrapper)
+    assert why is None
+    assert [r["title"] for r in got][:3] == other  # not "Foolproof Preserving: ..."
+
+
+def test_titles_that_were_never_cut_still_read_the_same_way():
+    titles = ["Alpha beta gamma", "Delta epsilon", "Zeta eta theta", "Iota kappa"]
+    recs = [{"title": t, "price": 1.5 + i} for i, t in enumerate(titles)]
+    wrapper, why = learn(cut_page(titles), recs, CUT_TYPES)
+    assert wrapper is not None, why
+    got, _ = apply(cut_page(["Lambda mu nu", "Xi omicron", "Pi rho sigma"]), wrapper)
+    assert [r["title"] for r in got] == ["Lambda mu nu", "Xi omicron", "Pi rho sigma"]
+
+
+def test_a_cut_off_model_value_agrees_with_the_longer_text_it_began():
+    w = learned()
+    full = records(ROWS_A)
+    short = records(ROWS_A)
+    short[0]["title"] = "The Alpha 1984 ..."
+    assert agreement(w, full, short) == 1.0
+
+
+def test_a_cut_off_value_does_not_agree_with_different_or_shorter_text():
+    w = learned()
+    full = records(ROWS_A)
+    wrong = records(ROWS_A)
+    wrong[0]["title"] = "Something else entire ..."
+    assert agreement(w, full, wrong) < 1.0
+    tiny = records(ROWS_A)
+    tiny[0]["title"] = "A ..."  # too little before the dots to say what it was cut from
+    assert agreement(w, full, tiny) < 1.0

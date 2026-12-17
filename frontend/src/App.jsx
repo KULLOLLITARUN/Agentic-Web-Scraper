@@ -6,6 +6,7 @@ import FoundPanel from './components/FoundPanel';
 import HistoryModal from './components/HistoryModal';
 import SettingsModal from './components/SettingsModal';
 import { useScrape } from './lib/useScrape';
+import { useSelectorStatus } from './lib/useSelectorStatus';
 import { parseFields } from './lib/schema';
 import { appTitle } from './lib/brand';
 
@@ -38,7 +39,7 @@ export default function App() {
   const [what, setWhat] = useState(first.what);
   const [fields, setFields] = useState(() => fieldsOf(first.schema));
   const [useFields, setUseFields] = useState(false);
-  const [options, setOptions] = useState({ retries: 3, expectList: true, scroll: true, maxScrolls: 5, loadMore: 3, maxPages: 1, headless: true, browser: 'chromium', learnSelectors: false });
+  const [options, setOptions] = useState({ retries: 3, expectList: true, scroll: true, maxScrolls: 5, loadMore: 3, maxPages: 1, headless: true, browser: 'chromium', readMode: 'model' });
   const [pane, setPane] = useState('found'); // phones: which panel is showing
   const [focus, setFocus] = useState(null); // record shown on both the page and in the results
   const [flash, setFlash] = useState({ i: null, n: 0 }); // a record clicked in the results: its mark blinks
@@ -91,6 +92,12 @@ export default function App() {
   }, [state.status]);
 
   const request = buildRequest(what, fields, useFields);
+  const selectorStatus = useSelectorStatus({
+    base: config.backendUrl,
+    url: url.trim() ? withScheme(url) : '',
+    schema: (request || '').trim(),
+    enabled: options.readMode !== 'model' && options.expectList,
+  });
 
   // A saved request runs with its own values; the form shows them too.
   const run = (from = null) => {
@@ -208,6 +215,7 @@ export default function App() {
         useFields={useFields}
         setUseFields={setUseFields}
         options={options}
+        selectorStatus={selectorStatus}
         setOption={(key, value) => setOptions((o) => ({ ...o, [key]: value }))}
         running={state.status === 'running'}
         onRun={() => run()}

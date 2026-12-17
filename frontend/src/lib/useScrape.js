@@ -109,6 +109,9 @@ function reducer(state, action) {
           logs: log(state, 'check', `Page ${e.page} read with learned selectors · ${e.items} records, no model call`),
         };
       }
+      if (e.type === 'selectors_not_saved') {
+        return { ...state, logs: log(state, 'fetch', `Selectors not saved: ${e.reason}`) };
+      }
       if (e.type === 'selectors_rejected') {
         return { ...state, logs: log(state, 'fetch', `Page ${e.page}: learned selectors don't fit (${e.reason}); the model reads it`) };
       }
@@ -205,7 +208,7 @@ export function useScrape() {
           max_pages: maxPages,
           headless: params.headless,
           browser: params.browser || 'chromium',
-          learn_selectors: !!params.learnSelectors && maxPages > 1,
+          read_mode: params.expectList ? params.readMode || 'model' : 'model',
           model: params.model || null,
           api_key: params.apiKey || null,
           max_chars: params.maxChars || null,
@@ -247,6 +250,8 @@ export function useScrape() {
         elapsed: String(final.elapsed_seconds),
         warnings: final.warnings || [],
         selectorPages: final.selector_pages || [],
+        readMode: final.read_mode || 'model',
+        selectorNotice: final.selector_notice || null,
       };
       dispatch({ type: 'done', result });
       onDone?.(result);

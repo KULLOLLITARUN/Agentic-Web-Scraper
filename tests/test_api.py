@@ -55,7 +55,7 @@ def test_settings_are_passed_to_pipeline(client):
     assert r.status_code == 200
     assert FakePipeline.last_kwargs == {
         "page_format": "text",
-        "learn_selectors": False,
+        "read_mode": "model",
         "use_cache": False,
         "respect_robots": False,
         "max_retries": 3,
@@ -235,12 +235,42 @@ def test_unknown_page_format_is_rejected(client):
     assert r.status_code == 422
 
 
-def test_learn_selectors_is_off_by_default_and_passed_on_when_asked(client):
-    client.post("/scrape", json={"url": "https://example.com", "instruction": "x"})
-    assert FakePipeline.last_kwargs["learn_selectors"] is False
+def test_read_mode_defaults_to_model_and_maps_the_older_flag(client):
+    body = {"url": "https://example.com", "instruction": "x"}
+    client.post("/scrape", json=body)
+    assert FakePipeline.last_kwargs["read_mode"] == "model"
 
-    client.post("/scrape", json={"url": "https://example.com", "instruction": "x", "learn_selectors": True})
-    assert FakePipeline.last_kwargs["learn_selectors"] is True
+    client.post("/scrape", json={**body, "learn_selectors": True})
+    assert FakePipeline.last_kwargs["read_mode"] == "hybrid"
+
+    client.post("/scrape", json={**body, "read_mode": "selectors"})
+    assert FakePipeline.last_kwargs["read_mode"] == "selectors"
+
+    client.post("/scrape", json={**body, "read_mode": "model", "learn_selectors": True})
+    assert FakePipeline.last_kwargs["read_mode"] == "model"  # read_mode wins
+
+
+def test_an_unknown_read_mode_is_refused(client):
+    r = client.post("/scrape", json={"url": "https://example.com", "instruction": "x", "read_mode": "offline"})
+    assert r.status_code == 422
+
+
+def test_selector_status_says_whether_selectors_are_saved(client, tmp_path, monkeypatch):
+    from scraper.wrapper import Wrapper, WrapperStore
+
+    monkeypatch.setenv("MARKPULL_CACHE_DIR", str(tmp_path))
+    ask = {"url": "https://shop.example/page/1", "schema_description": "name (string)"}
+    assert client.post("/selectors/status", json=ask).json() == {
+        "saved": False, "fields": [], "learned_from": 0, "pages_read": 0, "health": None,
+    }
+
+    store = WrapperStore(tmp_path)
+    store.set(WrapperStore.key(ask["url"], ask["schema_description"]),
+              Wrapper("div.a", {"name": {"sel": "h2", "get": "text", "type": "str"}}, {"name": 1.0}, learned_n=20, uses=3, rejects=1))
+    store.close()
+    got = client.post("/selectors/status", json={**ask, "url": "https://shop.example/page/9"}).json()
+    assert got == {"saved": True, "fields": ["name"], "learned_from": 20, "pages_read": 3, "health": 0.75}
+    assert client.post("/selectors/status", json={**ask, "schema_description": "price (float)"}).json()["saved"] is False
 
 
 def test_the_response_lists_pages_read_with_learned_selectors(client):
@@ -250,3 +280,13 @@ def test_the_response_lists_pages_read_with_learned_selectors(client):
     finally:
         FakePipeline.result = {k: v for k, v in FakePipeline.result.items() if k != "selector_pages"}
     assert body["selector_pages"] == [2, 3]
+
+
+def test_the_response_says_why_selectors_were_not_saved(client):
+    FakePipeline.result = {**FakePipeline.result, "selector_notice": "a yes/no field can't be read with a selector"}
+    try:
+        body = client.post("/scrape", json={"url": "https://example.com", "instruction": "x"}).json()
+    finally:
+        FakePipeline.result = {k: v for k, v in FakePipeline.result.items() if k != "selector_notice"}
+    assert body["selector_notice"] == "a yes/no field can't be read with a selector"
+    assert client.post("/scrape", json={"url": "https://example.com", "instruction": "x"}).json()["selector_notice"] is None
