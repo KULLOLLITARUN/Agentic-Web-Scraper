@@ -161,6 +161,22 @@ def _coerce(value: Any, expected: str) -> tuple[Any, bool]:
 _TYPE_LABELS = {"list": "a list", "bool": "true/false", "float": "a number", "int": "a whole number", "string": "text"}
 
 
+def _is_blank(value: Any) -> bool:
+    """True for a value that says nothing: null, blank text, or a list/object holding only such values.
+
+    ``0`` and ``False`` are real answers and are not blank.
+    """
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, (list, tuple)):
+        return all(_is_blank(v) for v in value)
+    if isinstance(value, dict):
+        return all(_is_blank(v) for v in value.values())
+    return False
+
+
 def _check_record(record: Any, fields: dict[str, str]) -> list[str]:
     """Coerce *record*'s fields in place and return what's still wrong."""
     if not isinstance(record, dict):
@@ -301,7 +317,9 @@ class Validator:
     def validate_no_empty_items(self, items: list) -> list:
         """Filter empty items and assert the result is non-empty.
 
-        Empty items are defined as ``None`` values or empty dicts ``{}``.
+        An empty item is ``None``, ``{}``, or an object whose every value is
+        blank (``{"name": null, "price": ""}``): a reply of look-alike records
+        with nothing in them is not data, and is asked for again.
 
         Args:
             items: The list of extracted data items.
@@ -312,7 +330,7 @@ class Validator:
         Raises:
             ValidationError: If every item was empty (nothing was extracted).
         """
-        filtered = [item for item in items if item is not None and item != {}]
+        filtered = [item for item in items if not _is_blank(item)]
         if not filtered:
             raise ValidationError(
                 "All extracted items were empty. The AI found no data. "
@@ -392,7 +410,7 @@ class Validator:
         if expect_list:
             data = self.validate_is_list(data)
             if allow_empty:
-                data = [item for item in data if item is not None and item != {}]
+                data = [item for item in data if not _is_blank(item)]
             else:
                 data = self.validate_no_empty_items(data)
         return self.validate_fields(data, parse_schema_fields(schema_description or ""))

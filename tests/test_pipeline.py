@@ -62,6 +62,14 @@ def test_emits_each_step_in_order():
     assert p.step == "done"
 
 
+def test_a_reply_of_records_with_nothing_in_them_is_asked_again():
+    result, events, _ = run(['[{"name": null}, {"name": ""}]', '[{"name": "Item one"}]'])
+
+    assert result["data"] == [{"name": "Item one"}]
+    retries = [e for e in events if e["type"] == "retry"]
+    assert len(retries) == 1 and "empty" in retries[0]["error"].lower()
+
+
 def test_emits_retry_with_reason_then_succeeds():
     result, events, _ = run(["not json", '[{"name": "Item one"}]'])
 
