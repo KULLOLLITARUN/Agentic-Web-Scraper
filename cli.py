@@ -80,6 +80,7 @@ async def run_scrape(
     respect_robots: bool = True,
     browser: str = "chromium",
     page_format: str = "text",
+    learn_selectors: bool = False,
 ) -> None:
     """
     Execute the AI scraping pipeline and display results via Rich output.
@@ -104,6 +105,8 @@ async def run_scrape(
         Stop when the site's robots.txt asks bots not to read the page.
     page_format : str
         "text" (default) or "markdown": how page text is given to the model.
+    learn_selectors : bool
+        Learn selectors from the model's answer and read later pages without it.
     browser : str
         "chromium" (default) or "camoufox", a stealth Firefox for sites that block Chromium.
     """
@@ -137,7 +140,7 @@ async def run_scrape(
             progress.add_task("Running AI extraction pipeline...", total=None)
             result = await ScraperPipeline(
                 max_retries=max_retries, use_cache=use_cache, respect_robots=respect_robots,
-                page_format=page_format,
+                page_format=page_format, learn_selectors=learn_selectors,
             ).run(
                 url, schema, expect_list=expect_list, max_pages=max_pages, browser=browser
             )
@@ -152,6 +155,9 @@ async def run_scrape(
         summary_table.add_column(style="white")
         summary_table.add_row("Items extracted:", str(result["items_count"]))
         summary_table.add_row("Pages read:", str(result["pages_scraped"]))
+        if result.get("selector_pages"):
+            pages = result["selector_pages"]
+            summary_table.add_row("Without the model:", f"{len(pages)} page(s): {', '.join(map(str, pages))}")
         summary_table.add_row("Elapsed time:", f"{elapsed}s")
         console.print(
             Panel(
@@ -264,6 +270,13 @@ def main() -> None:
         help="How page text is given to the model (default: text).",
     )
     parser.add_argument(
+        "--learn",
+        dest="learn_selectors",
+        action="store_true",
+        help="Learn selectors from the model's answer on a page and read later pages with them, "
+             "without the model. Falls back to the model when a page doesn't fit.",
+    )
+    parser.add_argument(
         "--no-cache",
         action="store_true",
         help="Ask the model again even if the same text and fields were read before.",
@@ -299,6 +312,7 @@ def main() -> None:
             respect_robots=not args.ignore_robots,
             browser=args.browser,
             page_format=args.page_format,
+            learn_selectors=args.learn_selectors,
         )
     )
 

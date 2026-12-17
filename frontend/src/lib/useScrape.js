@@ -102,6 +102,28 @@ function reducer(state, action) {
           logs: log(state, 'check', `Page ${e.page} · ${e.items} records match your fields`),
         };
       }
+      if (e.type === 'selectors_used') {
+        return {
+          ...state,
+          pages: updatePage(state.pages, e.page, { viaSelectors: true }),
+          logs: log(state, 'check', `Page ${e.page} read with learned selectors · ${e.items} records, no model call`),
+        };
+      }
+      if (e.type === 'selectors_rejected') {
+        return { ...state, logs: log(state, 'fetch', `Page ${e.page}: learned selectors don't fit (${e.reason}); the model reads it`) };
+      }
+      if (e.type === 'selectors_rolled_back') {
+        return { ...state, pages: updatePage(state.pages, e.page, { viaSelectors: true }), logs: log(state, 'fetch', `Page ${e.page}: went back to the earlier selectors`) };
+      }
+      if (e.type === 'selectors_check') {
+        return { ...state, logs: log(state, 'fetch', `Page ${e.page}: checking the learned selectors against the model`) };
+      }
+      if (e.type === 'selectors_checked') {
+        return { ...state, logs: log(state, 'check', `Page ${e.page}: selectors agree with the model on ${Math.round(e.agreement * 100)}% of values`) };
+      }
+      if (e.type === 'selectors_drift') {
+        return { ...state, logs: log(state, 'warn', `Page ${e.page}: selectors disagreed with the model (${Math.round(e.agreement * 100)}% agree); learning them again`) };
+      }
       if (e.type === 'warning') {
         const backup = /backup model answered/.test(e.message);
         return {
@@ -183,6 +205,7 @@ export function useScrape() {
           max_pages: maxPages,
           headless: params.headless,
           browser: params.browser || 'chromium',
+          learn_selectors: !!params.learnSelectors && maxPages > 1,
           model: params.model || null,
           api_key: params.apiKey || null,
           max_chars: params.maxChars || null,
@@ -223,6 +246,7 @@ export function useScrape() {
         pages: final.pages_scraped || 1,
         elapsed: String(final.elapsed_seconds),
         warnings: final.warnings || [],
+        selectorPages: final.selector_pages || [],
       };
       dispatch({ type: 'done', result });
       onDone?.(result);

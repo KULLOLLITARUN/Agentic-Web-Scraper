@@ -51,13 +51,13 @@ export function buildRequest(what, fields, useFields) {
   return `${words || 'Each item'}: ${list.join(', ')}`;
 }
 
-function Toggle({ checked, onChange, label }) {
+function Toggle({ checked, onChange, label, disabled = false }) {
   const knob = useRef(null);
   useEffect(() => {
     motion(knob.current, { translateX: checked ? 16 : 0, duration: 360, ease: 'outBack(1.8)' });
   }, [checked]);
   return (
-    <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled} onClick={() => onChange(!checked)}
       className={`relative w-9 h-5 rounded-full transition-colors shrink-0 ${checked ? 'bg-fg' : 'bg-line2'}`}>
       <span ref={knob} className="absolute left-0.5 top-0.5 w-4 h-4 rounded-full bg-surface shadow" />
     </button>
@@ -230,6 +230,10 @@ export default function Composer({ url, setUrl, what, setWhat, fields, setFields
           <div className="flex items-center justify-between gap-3 bg-surface border border-line rounded-md px-3 py-2">
             <span className="text-[13px]" title="A stealth Firefox for sites that block the normal browser. Needs the optional Camoufox install (requirements-camoufox.txt); slower.">Stealth browser (Camoufox)</span>
             <Toggle label="Stealth browser (Camoufox)" checked={options.browser === 'camoufox'} onChange={(v) => setOption('browser', v ? 'camoufox' : 'chromium')} />
+          </div>
+          <div className={`flex items-center justify-between gap-3 bg-surface border border-line rounded-md px-3 py-2 ${options.maxPages > 1 && options.expectList ? '' : 'opacity-50'}`}>
+            <span className="text-[13px]" title="After the model reads the first page, work out where each value sits and read the next pages without the model. Falls back to the model when a page doesn't fit. Needs more than one page.">Learn selectors for later pages</span>
+            <Toggle label="Learn selectors for later pages" checked={!!options.learnSelectors && options.maxPages > 1} disabled={!(options.maxPages > 1 && options.expectList)} onChange={(v) => setOption('learnSelectors', v)} />
           </div>
         </div>
       )}

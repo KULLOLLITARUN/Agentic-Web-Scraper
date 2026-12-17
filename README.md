@@ -159,6 +159,7 @@ Optional fields:
 | `page_format` | `text` | `markdown` gives the model the page with its headings, lists and tables kept (see below) |
 | `browser` | `chromium` | `camoufox` uses a stealth Firefox for sites that block Chromium (optional install, see below) |
 | `respect_robots` | `true` | read the site's `robots.txt` and stop if it disallows the page; `false` skips the check (only with the site's permission) |
+| `learn_selectors` | `false` | after the model reads a page, learn CSS selectors from its answer and read later pages of the same site with them, without the model (experimental, see below) |
 | `use_cache` | `true` | reuse the answer when the same page text and fields were read before (kept 7 days in `.cache/`) |
 | `api_key` | from `.env` | use another key for this request |
 
@@ -169,6 +170,20 @@ Optional fields:
 ```bash
 python cli.py https://quotes.toscrape.com -s "Each quote: text (string), author (string)" --pages 10 -o quotes.json
 ```
+
+---
+
+## Learned selectors (experimental)
+
+With `learn_selectors: true` (CLI: `--learn`), the model reads the first page as usual. If its answer was clean, Markpull finds where each value sits in the HTML and works out CSS selectors for the repeated item block and for each field. Later pages of the same site and request are then read with those selectors, with no model call, and the response lists them in `selector_pages`.
+
+A page is only read this way when the item blocks are found, each field is filled about as often as when the selectors were learned, there are about as many records as on earlier pages, and the values pass the same type checks as the model's answer. Otherwise the model reads it, and the selectors are learned again from its answer.
+
+Keeping them honest: every 10th page read this way, the model reads the page too and the two answers are compared. If fewer than 90% of the values agree, the selectors are thrown away and learned again from the model's answer. When a page doesn't fit and the model's answer gives new selectors, the old ones are remembered, and used again if the next page fits them (a one-off odd page doesn't cost you a good set). Selectors that have failed to fit three times and fit less than half the time are dropped. The progress events say what happened: `selectors_used`, `selectors_rejected`, `selectors_rolled_back`, `selectors_check`, `selectors_checked` and `selectors_drift`.
+
+Selectors are only learned when every field's value appears on the page as it is (text, a number inside text, an attribute, a class name, or a list of elements). Fields the model has to work out, such as a yes/no from wording, are never wrapped, nor are items that span several rows (Hacker News) or single records. They are kept 30 days under `.cache/`, per site and request.
+
+How well it has been tested: on saved pages of Books to Scrape, Quotes to Scrape and the Scrape This Site hockey table, selectors learned from page 1 read page 2 with every field exact, and pages with renamed classes or a missing column were refused. This used the pages' own correct values as the model's answer; it has not yet been run live against a real model, so it stays off by default.
 
 ---
 

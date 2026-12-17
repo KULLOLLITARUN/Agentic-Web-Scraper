@@ -189,6 +189,10 @@ class ScrapeRequest(BaseModel):
         default=True,
         description="Check the site's robots.txt and stop if it asks bots not to read the page.",
     )
+    learn_selectors: bool = Field(
+        default=False,
+        description="After the model reads a page, learn CSS selectors from its answer and read later pages of the same site with them, without the model. Falls back to the model when a page doesn't fit.",
+    )
 
 
 class ScrapeResponse(BaseModel):
@@ -204,6 +208,10 @@ class ScrapeResponse(BaseModel):
     warnings: list[str] = Field(
         default_factory=list,
         description="Reasons the data may be incomplete, e.g. page or model output was cut off.",
+    )
+    selector_pages: list[int] = Field(
+        default_factory=list,
+        description="Pages read with learned selectors instead of the model (only with learn_selectors).",
     )
 
 
@@ -343,6 +351,7 @@ def _build_pipeline(request: ScrapeRequest) -> ScraperPipeline:
         use_cache=request.use_cache,
         respect_robots=request.respect_robots,
         page_format=request.page_format,
+        learn_selectors=request.learn_selectors,
     )
 
 
@@ -369,4 +378,5 @@ async def _run_scrape(pipeline: ScraperPipeline, request: ScrapeRequest, start: 
         elapsed_seconds=round(time.time() - start, 2),
         pages_scraped=result.get("pages_scraped", 1),
         warnings=result["warnings"],
+        selector_pages=result.get("selector_pages", []),
     )
