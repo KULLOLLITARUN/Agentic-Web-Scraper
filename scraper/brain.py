@@ -65,6 +65,13 @@ _JSON_TYPES = {
     "list": "array",
 }
 
+# Groq sometimes answers a schema request with a 400 "json_validate_failed"
+# and an empty generation, then accepts the identical request a moment later
+# (about 1 call in 4 on gpt-oss-120b). The schema is tried this many times in
+# all before the request is made without it.
+SCHEMA_ATTEMPTS = 2
+SCHEMA_RETRY_CODE = "json_validate_failed"
+
 # A schema's root must be an object, so a list of records is wrapped in one
 # and unwrapped again before it leaves Brain.
 LIST_KEY = "items"
@@ -207,8 +214,9 @@ class Brain:
         """One completion call; returns the reply text and sets :attr:`truncated`.
 
         With a *schema* and a model that supports it, the reply is held to that
-        schema. If Groq refuses the schema (or the reply can't be made to fit),
-        the same call is made again without it, so a schema problem never costs
+        schema. A refusal Groq usually lifts on the next try (``json_validate_failed``)
+        is retried with the schema; after :data:`SCHEMA_ATTEMPTS` tries, or on any other
+        refusal, the call is made again without it, so a schema problem never costs
         the run.
         """
         logger.info("Attempting extraction with model %s (budget=%d tokens)...", model_name, token_budget)
@@ -219,15 +227,22 @@ class Brain:
                 "type": "json_schema",
                 "json_schema": {"name": "extraction", "schema": schema},
             }
-        try:
-            response = await self._create(model_name, user_prompt, token_budget, options)
-        except groq.BadRequestError as e:
-            if not use_schema or _error_code(e) in MODEL_ERROR_CODES:
-                raise
-            logger.warning("%s: schema output refused (%s); retrying without it.", model_name, e)
-            use_schema = False
-            options.pop("response_format")
-            response = await self._create(model_name, user_prompt, token_budget, options)
+        attempts = SCHEMA_ATTEMPTS if use_schema else 1
+        for attempt in range(1, attempts + 1):
+            try:
+                response = await self._create(model_name, user_prompt, token_budget, options)
+                break
+            except groq.BadRequestError as e:
+                if not use_schema or _error_code(e) in MODEL_ERROR_CODES:
+                    raise
+                if attempt < attempts and _error_code(e) == SCHEMA_RETRY_CODE:
+                    logger.warning("%s: schema output refused (attempt %d of %d); trying it again.", model_name, attempt, attempts)
+                    continue
+                logger.warning("%s: schema output refused (%s); retrying without it.", model_name, e)
+                use_schema = False
+                options.pop("response_format")
+                response = await self._create(model_name, user_prompt, token_budget, options)
+                break
         choice = response.choices[0]
         content = (choice.message.content or "").strip()
         usage = getattr(response, "usage", None)
