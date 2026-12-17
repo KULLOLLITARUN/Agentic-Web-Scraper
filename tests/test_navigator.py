@@ -129,3 +129,62 @@ def test_view_more_and_next_page_links_are_not_pressed(monkeypatch):
     )
     assert asyncio.run(presses_on(html, monkeypatch=monkeypatch)) == (0, 1)
 
+
+
+# ── stealth script and user agent ────────────────────────────────────────────
+
+import pytest  # noqa: E402
+
+from scraper.navigator import (  # noqa: E402
+    CHROMIUM_LAUNCH_ARGS, FALLBACK_CHROME_MAJOR, STEALTH_INIT_SCRIPT, user_agent_for,
+)
+
+
+@pytest.mark.parametrize(
+    "version, major",
+    [("159.0.8154.58", "159"), ("124.0.6367.29", "124"), (None, str(FALLBACK_CHROME_MAJOR)), ("weird", str(FALLBACK_CHROME_MAJOR))],
+)
+def test_user_agent_carries_the_real_browser_version(version, major):
+    ua = user_agent_for(version)
+
+    assert f"Chrome/{major}.0.0.0" in ua
+    assert "HeadlessChrome" not in ua
+
+
+async def probe(args, script):
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(args=args)
+        context = await browser.new_context()
+        if script:
+            await context.add_init_script(script)
+        page = await context.new_page()
+        await page.goto("about:blank")
+        result = await page.evaluate("""() => ({
+            webdriver: navigator.webdriver,
+            own: Object.getOwnPropertyDescriptor(navigator, 'webdriver') !== undefined,
+            plugins: Object.prototype.toString.call(navigator.plugins),
+            chrome: typeof window.chrome,
+        })""")
+        await browser.close()
+        return result
+
+
+def test_webdriver_flag_is_fixed_on_the_prototype_not_the_instance():
+    # --enable-automation makes navigator.webdriver true, as it is under real automation.
+    assert asyncio.run(probe(["--enable-automation"], None))["webdriver"] is True
+
+    fixed = asyncio.run(probe(["--enable-automation"], STEALTH_INIT_SCRIPT))
+
+    assert fixed["webdriver"] is False  # what a real browser reports, not undefined
+    assert fixed["own"] is False
+
+
+def test_script_leaves_a_correct_browser_alone():
+    # Launched the way Navigator launches it, the browser already reports false.
+    plain = asyncio.run(probe(CHROMIUM_LAUNCH_ARGS, None))
+    patched = asyncio.run(probe(CHROMIUM_LAUNCH_ARGS, STEALTH_INIT_SCRIPT))
+
+    assert plain["webdriver"] is False
+    assert patched == {**plain, "chrome": patched["chrome"]}  # window.chrome may be added
+    assert patched["plugins"] == "[object PluginArray]"
+    assert patched["chrome"] == "object"

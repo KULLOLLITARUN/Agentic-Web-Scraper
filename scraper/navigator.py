@@ -18,11 +18,22 @@ from playwright.async_api import (
 
 logger = logging.getLogger("ai_scraper.navigator")
 
-USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/124.0.0.0 Safari/537.36"
-)
+# Headless browsers announce themselves as "HeadlessChrome", so the user agent
+# is replaced; its Chrome version must be the real one (see user_agent_for), or
+# it contradicts the browser's own version hints, which sites compare.
+FALLBACK_CHROME_MAJOR = 124
+
+
+def user_agent_for(browser_version: str | None) -> str:
+    """A desktop Chrome user agent that carries *browser_version*'s major number."""
+    match = re.match(r"(\d+)\.", browser_version or "")
+    major = match.group(1) if match else str(FALLBACK_CHROME_MAJOR)
+    return (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        f"Chrome/{major}.0.0.0 Safari/537.36"
+    )
+
 
 DEFAULT_HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
@@ -43,44 +54,32 @@ CHROMIUM_LAUNCH_ARGS = [
     "--disable-dev-shm-usage",
 ]
 
+# Real Chrome already answers navigator.webdriver (false), plugins (a
+# PluginArray), languages and window.chrome correctly; replacing them with
+# look-alikes (webdriver undefined, plugins a plain array) is what detectors
+# check for. So each patch applies only when the browser gets it wrong.
 STEALTH_INIT_SCRIPT = """
-// 1. Mask navigator.webdriver
-Object.defineProperty(navigator, 'webdriver', {
-    get: () => undefined
-});
+// navigator.webdriver is true under automation; real browsers say false.
+// Fix it on the prototype, where the property lives, not on the instance.
+if (navigator.webdriver) {
+    Object.defineProperty(Navigator.prototype, 'webdriver', {
+        get: () => false,
+        configurable: true,
+        enumerable: true
+    });
+}
 
-// 2. Spoof window.chrome runtime object
-window.chrome = {
-    app: {
-        isInstalled: false,
-        InstallState: { DISABLED: 'DISABLED', INSTALLED: 'INSTALLED', NOT_INSTALLED: 'NOT_INSTALLED' },
-        RunningState: { CANNOT_RUN: 'CANNOT_RUN', READY_TO_RUN: 'READY_TO_RUN', RUNNING: 'RUNNING' }
-    },
-    runtime: {
-        OnInstalledReason: { CHROME_UPDATE: 'chrome_update', INSTALL: 'install', SHARED_MODULE_UPDATE: 'shared_module_update', UPDATE: 'update' },
-        OnRestartRequiredReason: { APP_UPDATE: 'app_update', OS_UPDATE: 'os_update', PERIODIC: 'periodic' },
-        PlatformArch: { ARM: 'arm', ARM64: 'arm64', MIPS: 'mips', MIPS64: 'mips64', X86_32: 'x86-32', X86_64: 'x86-64' },
-        PlatformNaclArch: { ARM: 'arm', MIPS: 'mips', MIPS64: 'mips64', X86_32: 'x86-32', X86_64: 'x86-64' },
-        PlatformOs: { ANDROID: 'android', CROS: 'cros', LINUX: 'linux', MAC: 'mac', OPENBSD: 'openbsd', WIN: 'win' }
-    },
-    loadTimes: function() {},
-    csi: function() {}
-};
+// Headless Chromium has no window.chrome; Chrome does.
+if (!window.chrome) {
+    window.chrome = { app: { isInstalled: false }, runtime: {}, loadTimes() {}, csi() {} };
+}
 
-// 3. Spoof languages & realistic plugin arrays
-Object.defineProperty(navigator, 'languages', {
-    get: () => ['en-US', 'en']
-});
-
-Object.defineProperty(navigator, 'plugins', {
-    get: () => [1, 2, 3, 4, 5]
-});
-
-// 4. Permissions API query mock
-const originalQuery = window.navigator.permissions.query;
+// Headless reports the notifications permission as 'denied' while
+// Notification.permission says 'default'; a real browser says 'prompt'.
+const originalQuery = window.navigator.permissions.query.bind(window.navigator.permissions);
 window.navigator.permissions.query = (parameters) => (
-    parameters.name === 'notifications' ?
-        Promise.resolve({ state: Notification.permission }) :
+    parameters && parameters.name === 'notifications' ?
+        Promise.resolve({ state: Notification.permission === 'default' ? 'prompt' : Notification.permission }) :
         originalQuery(parameters)
 );
 """
@@ -419,7 +418,7 @@ class Navigator:
             raise RuntimeError("Navigator must be used as an async context manager.")
 
         context: BrowserContext = await self._browser.new_context(
-            user_agent=USER_AGENT,
+            user_agent=user_agent_for(self._browser.version),
             viewport={"width": 1920, "height": 1080},
             device_scale_factor=1,
             is_mobile=False,
