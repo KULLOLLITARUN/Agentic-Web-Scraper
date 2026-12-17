@@ -629,3 +629,29 @@ def test_the_chosen_browser_reaches_the_navigator(monkeypatch):
     asyncio.run(p.run("https://example.com", "name (string)", browser="camoufox"))
 
     assert seen == {"headless": True, "browser": "camoufox"}
+
+
+def test_markdown_page_format_reaches_the_model_as_markdown(monkeypatch):
+    class Page(FakeNavigator):
+        async def fetch(self, url, **_):
+            return "<main><h1>Books</h1><ul><li>One</li><li>Two</li></ul></main>"
+
+    seen = []
+
+    class Recording(FakeBrain):
+        async def extract(self, **kw):
+            seen.append(kw["cleaned_text"])
+            return '[{"name": "One"}]'
+
+    monkeypatch.setattr(pipeline_module, "Navigator", Page)
+    p = ScraperPipeline(api_key="test-key", page_format="markdown")
+    p._brain = Recording([])
+
+    asyncio.run(p.run("https://example.com", "name (string)"))
+
+    assert seen == ["# Books\n- One\n- Two"]
+
+
+def test_unknown_page_format_is_rejected():
+    with pytest.raises(ValueError, match="Unknown page_format 'xml'"):
+        ScraperPipeline(api_key="test-key", page_format="xml")

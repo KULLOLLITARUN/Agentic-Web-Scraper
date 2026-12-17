@@ -54,6 +54,7 @@ def test_settings_are_passed_to_pipeline(client):
 
     assert r.status_code == 200
     assert FakePipeline.last_kwargs == {
+        "page_format": "text",
         "use_cache": False,
         "respect_robots": False,
         "max_retries": 3,
@@ -215,5 +216,19 @@ def test_browser_defaults_to_chromium_and_is_passed_on(client):
 
 def test_unknown_browser_is_rejected(client):
     r = client.post("/scrape", json={"url": "https://example.com", "instruction": "x", "browser": "netscape"})
+
+    assert r.status_code == 422
+
+
+def test_page_format_defaults_to_text_and_markdown_is_passed_on(client):
+    client.post("/scrape", json={"url": "https://example.com", "instruction": "x"})
+    assert FakePipeline.last_kwargs["page_format"] == "text"
+
+    client.post("/scrape", json={"url": "https://example.com", "instruction": "x", "page_format": "markdown"})
+    assert FakePipeline.last_kwargs["page_format"] == "markdown"
+
+
+def test_unknown_page_format_is_rejected(client):
+    r = client.post("/scrape", json={"url": "https://example.com", "instruction": "x", "page_format": "xml"})
 
     assert r.status_code == 422

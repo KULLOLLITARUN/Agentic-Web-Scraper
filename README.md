@@ -156,6 +156,7 @@ Optional fields:
 | `max_retries` | `3` | attempts when typed fields don't match |
 | `max_chars` | `40000` | page text read in total (long pages go in parts) |
 | `headless` | `true` | `false` shows the browser window |
+| `page_format` | `text` | `markdown` gives the model the page with its headings, lists and tables kept (see below) |
 | `browser` | `chromium` | `camoufox` uses a stealth Firefox for sites that block Chromium (optional install, see below) |
 | `respect_robots` | `true` | read the site's `robots.txt` and stop if it disallows the page; `false` skips the check (only with the site's permission) |
 | `use_cache` | `true` | reuse the answer when the same page text and fields were read before (kept 7 days in `.cache/`) |
@@ -168,6 +169,21 @@ Optional fields:
 ```bash
 python cli.py https://quotes.toscrape.com -s "Each quote: text (string), author (string)" --pages 10 -o quotes.json
 ```
+
+---
+
+## Page format: text or markdown
+
+By default the model reads the page as plain text, one line per piece of text. With `page_format: "markdown"` (CLI: `--format markdown`) it reads headings (`#`), list items (`-`), and data tables (`| a | b |`), and text that belongs together stays on one line. Layout tables (no header cells, like Hacker News) are still read as plain lines.
+
+Measured on four pages (8 runs each way on the first, 2 on the others; exact match against the page's own HTML):
+
+| Page | Plain text | Markdown |
+|---|---|---|
+| Books to Scrape (titles shortened on the page, full title in an attribute) | every field right in 3 of 8 runs; 9 titles wrong in the other 5 | every field right in 8 of 8 runs |
+| Quotes to Scrape, hockey table, Hacker News | same result | same result |
+
+Markdown sent about the same amount of text to the model on most pages, and 26% more on a table page (the `|` separators). It's off by default because it has been measured on only four pages; turn it on when the plain-text result drops or misreads values that sit next to each other. A table that is longer than one request (about 12,000 characters) is read in parts, and the later parts don't repeat the header row.
 
 ---
 

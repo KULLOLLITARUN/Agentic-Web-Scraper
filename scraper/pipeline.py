@@ -22,6 +22,9 @@ from scraper.validator import SchemaMismatchError, Validator, ValidationError, f
 
 logger = logging.getLogger("ai_scraper")
 
+#: How page text is given to the model: one line per text node, or markdown-lite.
+PAGE_FORMATS = ("text", "markdown")
+
 # A later page with fewer records than this share of the smallest earlier
 # page (when earlier pages had at least SHORT_PAGE_MIN each) is read once
 # more: on Naukri a weak retry once returned 3 of a page's 20 jobs.
@@ -63,8 +66,12 @@ class ScraperPipeline:
         max_chars: int | None = None,
         use_cache: bool = True,
         respect_robots: bool = True,
+        page_format: str = "text",
     ) -> None:
         self.max_retries = max_retries
+        if page_format not in PAGE_FORMATS:
+            raise ValueError(f"Unknown page_format {page_format!r}; use one of {', '.join(PAGE_FORMATS)}.")
+        self._markdown = page_format == "markdown"
         self._distiller = Distiller(max_chars) if max_chars else Distiller()
         self._brain = Brain(api_key=api_key, model=model)
         self._validator = Validator()
@@ -285,7 +292,7 @@ class ScraperPipeline:
         self._emit("step", step="distill", html_chars=len(raw_html))
         # BeautifulSoup parsing is CPU-bound; keep it off the event loop.
         cleaned: str = await asyncio.to_thread(
-            self._distiller.distill, raw_html, url, **wanted_attributes(schema_description)
+            self._distiller.distill, raw_html, url, markdown=self._markdown, **wanted_attributes(schema_description)
         )
         logger.info("       %d chars after distillation", len(cleaned))
 

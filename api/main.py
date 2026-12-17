@@ -177,6 +177,10 @@ class ScrapeRequest(BaseModel):
     )
 
 
+    page_format: Literal["text", "markdown"] = Field(
+        default="text",
+        description="How page text is given to the model: 'text' (one line per text node) or 'markdown' (keeps headings, lists and tables).",
+    )
     use_cache: bool = Field(
         default=True,
         description="Reuse an earlier answer when the same page text and fields were read before.",
@@ -338,6 +342,7 @@ def _build_pipeline(request: ScrapeRequest) -> ScraperPipeline:
         max_chars=request.max_chars,
         use_cache=request.use_cache,
         respect_robots=request.respect_robots,
+        page_format=request.page_format,
     )
 
 

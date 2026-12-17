@@ -135,3 +135,82 @@ def test_icon_classes_are_not_exposed():
 )
 def test_wanted_attributes_follow_the_requested_fields(schema, links, images):
     assert wanted_attributes(schema) == {"keep_links": links, "keep_image_urls": images}
+
+
+# ── Markdown output ─────────────────────────────────────────────────────────
+def md(html, **kw):
+    return Distiller().distill(html, markdown=True, **kw)
+
+
+def test_text_format_is_unchanged_by_default():
+    html = "<p>Price: <b>5</b> USD</p>"
+
+    assert Distiller().distill(html) == "Price:\n5\nUSD"
+    assert md(html) == "Price: 5 USD"
+
+
+def test_markdown_keeps_headings_and_joins_inline_text():
+    text = md("<h1>Books</h1><h3>Sub <em>title</em></h3><p>Price: <b>5</b> USD</p>")
+
+    assert text == "# Books\n### Sub title\nPrice: 5 USD"
+
+
+def test_markdown_lists_are_marked_and_nested_by_indent():
+    text = md("<ul><li>One<ul><li>Nested</li></ul></li><li>Two</li></ul><ol><li>First</li><li>Second</li></ol>")
+
+    assert text.splitlines() == ["- One", "  - Nested", "- Two", "1. First", "2. Second"]
+
+
+def test_markdown_data_table_becomes_rows_with_a_header_rule():
+    text = md("<table><thead><tr><th>Name</th><th>Price</th></tr></thead>"
+              "<tbody><tr><td>A | B</td><td>$5</td></tr><tr><td>C</td><td>$6</td></tr></tbody></table>")
+
+    assert text.splitlines() == ["| Name | Price |", "|---|---|", "| A \\| B | $5 |", "| C | $6 |"]
+
+
+def test_markdown_layout_tables_are_flattened_not_turned_into_pipes():
+    # Hacker News style: tables for layout, no header cells.
+    text = md("<table><tr><td>1.</td><td><a>Story title</a></td></tr><tr><td>120 points</td></tr></table>")
+
+    assert "|" not in text
+    assert text.splitlines() == ["1.", "Story title", "120 points"]
+
+
+def test_markdown_table_with_a_nested_table_is_layout():
+    text = md("<table><tr><th>Outer</th></tr><tr><td><table><tr><td>inner</td></tr></table></td></tr></table>")
+
+    assert "|" not in text
+
+
+def test_markdown_links_use_markdown_syntax_only_when_links_are_wanted():
+    html = '<p>Read <a href="/a">the post</a></p>'
+
+    assert md(html, base_url="https://s.test") == "Read the post"
+    assert md(html, base_url="https://s.test", keep_links=True).endswith("Read [the post](/a)")
+
+
+def test_markdown_still_surfaces_attribute_data():
+    text = md('<article><h3><a title="A Light in the Attic">A Light in the ...</a></h3>'
+              '<p class="star-rating Three"></p><img src="x.jpg" alt="cover"></article>')
+
+    assert "[A Light in the Attic]" in text
+    assert "[star-rating Three]" in text
+    assert "[image: cover]" in text
+
+
+def test_markdown_drops_page_chrome_and_keeps_the_title():
+    text = md("<html><head><title>My shop</title></head><body><nav>menu</nav><main><p>Item</p></main>"
+              "<footer>foot</footer><script>x=1</script></body></html>")
+
+    assert text == "My shop\nItem"
+
+
+def test_markdown_preformatted_text_keeps_its_lines():
+    assert md("<pre>line one\n  line two</pre>").splitlines() == ["line one", "  line two"]
+
+
+def test_markdown_is_truncated_like_text():
+    d = Distiller(max_chars=1000)
+    text = d.distill("<p>" + "x" * 5000 + "</p>", markdown=True)
+
+    assert d.truncated and text == "x" * 1000 + TRUNCATION_SUFFIX
