@@ -1,6 +1,6 @@
 import pytest
 
-from scraper.validator import SchemaMismatchError, ValidationError, Validator, parse_schema_fields
+from scraper.validator import SchemaMismatchError, ValidationError, Validator, fully_typed_fields, parse_schema_fields
 
 
 @pytest.fixture
@@ -165,3 +165,29 @@ def test_single_object_problems_have_no_item_prefix(v):
 def test_allow_empty_accepts_a_list_with_no_items(v):
     assert v.run_all("[]", allow_empty=True) == []
     assert v.run_all("[{}, null]", allow_empty=True) == []
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Each book: title (string), price (float)",
+        "title (string), price (number), tags (list of strings)",
+        "Each quote: text (string) and author (string)",
+    ],
+)
+def test_fully_typed_fields_accepts_descriptions_made_only_of_typed_fields(description):
+    assert fully_typed_fields(description) == parse_schema_fields(description)
+    assert fully_typed_fields(description)
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "title (string), author, price (float)",  # author has no type
+        "title (string), in_stock (yes/no)",  # type not recognised
+        "every book with its title and price",  # plain words
+        "",
+    ],
+)
+def test_fully_typed_fields_is_empty_when_a_field_might_be_missed(description):
+    assert fully_typed_fields(description) == {}

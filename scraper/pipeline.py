@@ -16,7 +16,7 @@ from scraper.brain import Brain
 from scraper.chunking import CHUNK_CHARS, merge_items, rest_after, split_text
 from scraper.locate import locate_records
 from scraper.pagination import find_next_page
-from scraper.validator import SchemaMismatchError, Validator, ValidationError
+from scraper.validator import SchemaMismatchError, Validator, ValidationError, fully_typed_fields
 
 logger = logging.getLogger("ai_scraper")
 
@@ -410,6 +410,8 @@ class ScraperPipeline:
                 cleaned_text=cleaned,
                 schema_description=schema_description,
                 previous_error=previous_error,
+                fields=fully_typed_fields(schema_description),
+                expect_list=expect_list,
                 **({"part": part} if part else {}),
             )
 

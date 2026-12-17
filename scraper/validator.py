@@ -68,6 +68,27 @@ def parse_schema_fields(schema_description: str) -> dict[str, str]:
     return fields
 
 
+def fully_typed_fields(schema_description: str) -> dict[str, str]:
+    """:func:`parse_schema_fields`, but only when it found every field asked for.
+
+    A JSON schema forbids the model from adding fields, so it is only safe
+    when the description is nothing but typed fields ("Each book: title
+    (string), price (float)"). Anything else (an untyped name, "in_stock
+    (yes/no)", plain prose) returns ``{}`` and the model is left unconstrained.
+    """
+    text = schema_description or ""
+    matches = _FIELD_RE.findall(text)
+    fields = parse_schema_fields(text)
+    if not fields or len(fields) != len(matches):
+        return {}
+    first = _FIELD_RE.search(text)
+    head, tail = text[: first.start()], text
+    if ":" in head:  # a lead-in such as "Each book:" is not a field
+        tail = text[text.index(":") + 1 :]
+    leftover = _FIELD_RE.sub("", tail)
+    return fields if not re.search(r"[A-Za-z0-9]", re.sub(r"\b(and|with)\b", "", leftover)) else {}
+
+
 def _parse_number_text(text: str) -> float | None:
     """Parse plain numeric text like ``"12"``, ``"-3.5"`` or ``"1,234"``; else ``None``."""
     text = text.strip()
