@@ -139,6 +139,7 @@ function Progress({ state }) {
           {pages.map((p) => (
             <div key={p.n} className={`rounded border px-2.5 py-2 ${p.status === 'running' ? 'border-pencil' : 'border-line'}`}>
               <div className="flex justify-between"><span className="font-mono">page {p.n}</span><span className={p.status === 'running' ? 'text-pencil' : 'text-ok'}>{p.status === 'running' ? 'reading' : `${p.records} ✓`}</span></div>
+              {p.viaSelectors && <div className="text-muted mt-0.5">read without the model</div>}
             </div>
           ))}
           {Array.from({ length: Math.max(0, request.maxPages - pages.length) }).map((_, i) => (
@@ -233,6 +234,7 @@ function Results({ state, onRerun, onOpenSettings, focus, onFocus, onPick }) {
       <div className="flex flex-wrap gap-x-[18px] gap-y-1.5 mt-4 mb-3.5 text-[13px] text-muted">
         <span><b className="font-mono font-medium text-fg">{result.pages}</b> {result.pages === 1 ? 'page' : 'pages'}</span>
         <span><b className="font-mono font-medium text-fg">{result.elapsed}s</b></span>
+        {result.selectorPages?.length > 0 && <span><b className="font-mono font-medium text-fg">{result.selectorPages.length}</b> of {result.pages} pages read without the model</span>}
         {fill != null && <span><b className="font-mono font-medium text-fg">{Math.round(fill * 100)}%</b> fields filled</span>}
         {retries > 0 && <span><b className="font-mono font-medium text-fg">{retries}</b> asked again</span>}
         {fallbackModel && <span className="text-warn">backup model used</span>}
