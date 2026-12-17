@@ -43,6 +43,13 @@ MIN_FIELD_AGREEMENT = 0.8
 FILL_SLACK = 0.8
 #: Records used to vote for a field's selector (voting over all would be slow).
 VOTERS = 12
+#: Every this many accepted reads, the model reads the page too and the two answers are compared.
+SPOT_CHECK_EVERY = 10
+#: Share of values that must agree in that comparison, or the wrapper is dropped.
+SPOT_CHECK_AGREEMENT = 0.9
+#: A wrapper that has failed to fit this many times, and fits fewer than HEALTHY_BELOW of the time, is dropped.
+RETIRE_AFTER = 3
+HEALTHY_BELOW = 0.5
 #: How long a stored wrapper is kept.
 TTL_SECONDS = 30 * 24 * 3600
 STORE_SIZE_LIMIT = 50 * 1024 * 1024
@@ -58,13 +65,38 @@ class Wrapper:
     fields: dict[str, dict[str, str]]  # name -> {"sel", "get", "type"}
     fill: dict[str, float]  # share of records that had each field when learned
     learned_n: int = 0
+    uses: int = 0  # pages read with it
+    rejects: int = 0  # pages it did not fit
+    drifts: int = 0  # spot-checks where it disagreed with the model
+    previous: dict[str, Any] | None = None  # the wrapper this one replaced, to go back to
+
+    @property
+    def health(self) -> float:
+        """Share of attempts that went well: pages read, against pages not fitting or disagreeing."""
+        tried = self.uses + self.rejects + self.drifts
+        return self.uses / tried if tried else 1.0
+
+    @property
+    def failing(self) -> bool:
+        return self.rejects + self.drifts >= RETIRE_AFTER and self.health < HEALTHY_BELOW
 
     def to_dict(self) -> dict[str, Any]:
-        return {"item": self.item, "fields": self.fields, "fill": self.fill, "learned_n": self.learned_n}
+        return {
+            "item": self.item, "fields": self.fields, "fill": self.fill, "learned_n": self.learned_n,
+            "uses": self.uses, "rejects": self.rejects, "drifts": self.drifts, "previous": self.previous,
+        }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Wrapper":
-        return cls(data["item"], data["fields"], data["fill"], data.get("learned_n", 0))
+        return cls(
+            data["item"], data["fields"], data["fill"], data.get("learned_n", 0),
+            data.get("uses", 0), data.get("rejects", 0), data.get("drifts", 0), data.get("previous"),
+        )
+
+    def replacing(self, old: "Wrapper") -> "Wrapper":
+        """This wrapper, remembering *old* (without its own history) so it can be gone back to."""
+        self.previous = {**old.to_dict(), "previous": None}
+        return self
 
 
 # ── values ───────────────────────────────────────────────────────────────────
@@ -311,6 +343,30 @@ def apply(html: str, wrapper: Wrapper) -> tuple[list[dict[str, Any]] | None, str
         if filled < wrapper.fill.get(name, 1.0) * FILL_SLACK - 1e-9:
             return None, f'"{name}" is filled in {filled:.0%} of records, was {wrapper.fill[name]:.0%}'
     return records, None
+
+
+def agreement(wrapper: Wrapper, read: list[dict[str, Any]], model: list[Any]) -> float:
+    """Share of values the selector-read records have the same as the model's, paired in page order.
+
+    Records one side has and the other lacks count as all wrong, so a wrapper
+    that finds too few or too many items disagrees too.
+    """
+    names = list(wrapper.fields)
+    total = max(len(read), len(model)) * len(names)
+    if not total:
+        return 1.0
+    same = 0
+    for mine, theirs in zip(read, model):
+        theirs = theirs if isinstance(theirs, dict) else {}
+        for name in names:
+            a, b, kind = mine.get(name), theirs.get(name), wrapper.fields[name]["type"]
+            if _empty(a) or _empty(b):
+                same += _empty(a) and _empty(b)
+            elif kind == "list":
+                same += isinstance(b, list) and sorted(_norm(x) for x in a) == sorted(_norm(x) for x in b)
+            else:
+                same += _same(a, b, kind)
+    return same / total
 
 
 # ── storage ──────────────────────────────────────────────────────────────────

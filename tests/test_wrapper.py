@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from scraper.wrapper import Wrapper, WrapperStore, apply, learn
+from scraper.wrapper import Wrapper, WrapperStore, agreement, apply, learn
 
 TYPES = {"title": "string", "price": "float", "stock": "int", "rating": "string", "tags": "list"}
 
@@ -161,3 +161,52 @@ def test_a_damaged_stored_wrapper_reads_as_a_miss(tmp_path):
     store._cache.set("k", "{not json")
     store._cache.set("j", '{"item": 1}')
     assert store.get("k") is None and store.get("j") is None
+
+
+# ── health, history and agreement ────────────────────────────────────────────
+
+
+def test_health_is_the_share_of_attempts_that_went_well():
+    w = learned()
+    assert w.health == 1.0 and not w.failing
+    w.uses, w.rejects, w.drifts = 6, 2, 0
+    assert w.health == 0.75 and not w.failing
+    w.uses, w.rejects, w.drifts = 1, 2, 1
+    assert w.health == 0.25 and w.failing
+
+
+def test_a_few_failures_alone_do_not_retire_a_wrapper():
+    w = learned()
+    w.uses, w.rejects = 0, 2
+    assert w.health == 0.0 and not w.failing  # under RETIRE_AFTER attempts: may just be odd pages
+
+
+def test_stats_and_the_wrapper_it_replaced_survive_storage(tmp_path):
+    old, new = learned(), learned(ROWS_B * 2, records(ROWS_B * 2))
+    new.uses, new.rejects, new.drifts = 4, 1, 1
+    new.replacing(old)
+    store = WrapperStore(tmp_path)
+    store.set("k", new)
+    back = store.get("k")
+    assert (back.uses, back.rejects, back.drifts) == (4, 1, 1)
+    assert Wrapper.from_dict(back.previous).to_dict() == {**old.to_dict(), "previous": None}
+    assert back.previous["previous"] is None  # history is one step deep
+
+
+def test_agreement_counts_values_in_page_order():
+    w = learned()
+    mine = records(ROWS_A)
+    assert agreement(w, mine, records(ROWS_A)) == 1.0
+    other = records(ROWS_A)
+    other[0]["price"] = 1.0
+    assert agreement(w, mine, other) == pytest.approx(1 - 1 / (5 * 5))
+
+
+def test_agreement_treats_missing_and_empty_as_the_same_and_extra_records_as_wrong():
+    w = learned()
+    a, b = records(ROWS_A), records(ROWS_A)
+    a[1]["tags"], b[1]["tags"] = [], None
+    a[2]["price"], b[2]["price"] = None, ""
+    assert agreement(w, a, b) == 1.0
+    assert agreement(w, a, b[:4]) == pytest.approx(4 / 5)  # one record the other side lacks
+    assert agreement(w, [], []) == 1.0

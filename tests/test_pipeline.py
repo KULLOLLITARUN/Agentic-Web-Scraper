@@ -722,15 +722,85 @@ def test_a_page_that_does_not_fit_goes_back_to_the_model_and_selectors_are_relea
     assert [e["page"] for e in rejected] == [2]
 
 
-def test_a_stale_wrapper_is_not_kept_when_the_new_layout_cannot_be_learned(monkeypatch):
+INVENTED = json.dumps([{"name": f"made up {i}", "n": i} for i in range(4)])
+
+
+def test_an_unusual_page_that_cannot_be_learned_from_does_not_cost_the_old_selectors(monkeypatch):
     site = dict(JOBS)
-    site["https://site.test/2"] = jobs_page(B, "3", cls="redesigned")
-    site["https://site.test/3"] = jobs_page(C)  # the old layout is back, but the old wrapper is gone
-    invented = [{"name": f"made up {i}", "n": i} for i in range(4)]
-    replies = [json.dumps(records(A)), json.dumps(invented), json.dumps(records(C))]
-    result, _, _ = run_learning(monkeypatch, site, replies)
+    site["https://site.test/2"] = jobs_page(B, "3", cls="redesigned")  # one odd page
+    site["https://site.test/3"] = jobs_page(C)  # then the usual layout again
+    result, events, _ = run_learning(monkeypatch, site, [json.dumps(records(A)), INVENTED])
+
+    assert result["selector_pages"] == [3]
+    assert [e["page"] for e in events if e["type"] == "selectors_rejected"] == [2]
+
+
+def test_selectors_that_keep_failing_are_dropped(monkeypatch):
+    site = {"https://site.test/1": jobs_page(A, "/2")}
+    for n in (2, 3, 4):
+        site[f"https://site.test/{n}"] = jobs_page(B, f"/{n + 1}", cls="redesigned")
+    site["https://site.test/5"] = jobs_page(C)  # the old layout is back, but the old selectors are gone
+    replies = [json.dumps(records(A)), INVENTED, INVENTED, INVENTED, json.dumps(records(C))]
+    result, _, _ = run_learning(monkeypatch, site, replies, max_pages=5)
 
     assert result["selector_pages"] == []
+    assert result["items_count"] == 20  # page 5 went to the model: the old selectors were gone
+
+
+def test_a_layout_change_that_was_a_one_off_goes_back_to_the_earlier_selectors(monkeypatch):
+    site = dict(JOBS)
+    site["https://site.test/2"] = jobs_page(B, "3", cls="redesigned")  # relearned from the model's answer
+    site["https://site.test/3"] = jobs_page(C)  # and back to the original layout
+    result, events, _ = run_learning(monkeypatch, site, [json.dumps(records(A)), json.dumps(records(B))])
+
+    assert result["selector_pages"] == [3]
+    assert [e["page"] for e in events if e["type"] == "selectors_rolled_back"] == [3]
+    assert result["data"] == records(A) + records(B) + records(C)
+
+
+D = ["Max", "Ned", "Oz", "Pia"]
+
+
+def decoy_page(names, next_href=None):
+    """Same blocks and fields, but a decoy element now comes first with the class the selector uses."""
+    cards = "".join(
+        f'<article class="job"><h2>{name}</h2><span class="n">99</span><span class="n real">{i + 1}</span></article>'
+        for i, name in enumerate(names)
+    )
+    nav = f'<li class="next"><a href="{next_href}">next</a></li>' if next_href else ""
+    return f"<main>{cards}<ul>{nav}</ul></main>"
+
+
+def test_every_so_often_the_model_checks_the_selectors_and_a_good_wrapper_stays(monkeypatch):
+    monkeypatch.setattr(pipeline_module, "SPOT_CHECK_EVERY", 2)
+    site = dict(JOBS)
+    site["https://site.test/3"] = jobs_page(C, "/4")
+    site["https://site.test/4"] = jobs_page(D)
+    replies = [json.dumps(records(A)), json.dumps(records(C))]  # the model reads pages 1 and 3
+    result, events, _ = run_learning(monkeypatch, site, replies, max_pages=4)
+
+    assert result["selector_pages"] == [2, 4]
+    assert result["data"] == records(A) + records(B) + records(C) + records(D)
+    assert [e["page"] for e in events if e["type"] == "selectors_check"] == [3]
+    checked = [e for e in events if e["type"] == "selectors_checked"]
+    assert len(checked) == 1 and checked[0]["agreement"] == 1.0
+
+
+def test_a_spot_check_catches_selectors_that_pass_every_test_but_read_the_wrong_thing(monkeypatch):
+    monkeypatch.setattr(pipeline_module, "SPOT_CHECK_EVERY", 2)
+    site = {
+        "https://site.test/1": jobs_page(A, "/2"),
+        "https://site.test/2": jobs_page(B, "/3"),
+        "https://site.test/3": decoy_page(C, "/4"),
+        "https://site.test/4": decoy_page(D),
+    }
+    replies = [json.dumps(records(A)), json.dumps(records(C))]
+    result, events, _ = run_learning(monkeypatch, site, replies, max_pages=4)
+
+    drift = [e for e in events if e["type"] == "selectors_drift"]
+    assert [e["page"] for e in drift] == [3] and drift[0]["agreement"] < 0.9
+    assert result["data"] == records(A) + records(B) + records(C) + records(D)  # no wrong value got through
+    assert result["selector_pages"] == [2, 4]  # page 4 read by the selectors learned again from page 3
 
 
 def test_nothing_is_learned_from_values_that_are_not_on_the_page(monkeypatch):

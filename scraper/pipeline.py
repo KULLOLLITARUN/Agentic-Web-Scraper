@@ -21,7 +21,10 @@ from scraper.robots import RobotsChecker
 from scraper.validator import (
     SchemaMismatchError, Validator, ValidationError, fully_typed_fields, parse_schema_fields,
 )
-from scraper.wrapper import WrapperStore, apply as apply_wrapper, learn as learn_wrapper
+from scraper.wrapper import (
+    SPOT_CHECK_AGREEMENT, SPOT_CHECK_EVERY, Wrapper, WrapperStore, agreement,
+    apply as apply_wrapper, learn as learn_wrapper,
+)
 
 logger = logging.getLogger("ai_scraper")
 
@@ -93,6 +96,9 @@ class ScraperPipeline:
         self._wrappers = _open_wrappers() if learn_selectors else None
         #: Pages of the last run that were read with learned selectors, without the model.
         self.selector_pages: list[int] = []
+        #: Set between reading a page with learned selectors and learning from the model's answer.
+        self._spot: list[Any] | None = None
+        self._stale: Wrapper | None = None
         #: While True the cache is written but not read: a page read again because
         #: the first read found too little must not get the same answer back.
         self._refresh = False
@@ -368,8 +374,27 @@ class ScraperPipeline:
                     "try running it again."
                 )
         if not warnings:  # only a clean answer is worth learning from
-            await self._learn_selectors(raw_html, url, schema_description, data)
+            await self._learn_selectors(raw_html, url, schema_description, data, page)
         return data, raw_html, warnings
+
+    def _try_wrapper(
+        self, raw_html: str, wrapper: Wrapper, schema_description: str, usual: int | None
+    ) -> tuple[list[Any] | None, str | None]:
+        """Read the page with *wrapper*: ``(records, None)``, or ``(None, why it doesn't fit)``.
+
+        The selectors must find the item blocks, fill each field about as often
+        as when they were learned, give about as many records as earlier pages
+        and pass the same field-type checks as the model's answer.
+        """
+        records, why = apply_wrapper(raw_html, wrapper)
+        if records is not None and usual and len(records) < usual * SHORT_PAGE_SHARE:
+            return None, f"only {len(records)} records, earlier pages had {usual} or more"
+        if records is not None:
+            try:
+                records = self._validator.validate_fields(records, parse_schema_fields(schema_description))
+            except ValidationError as e:
+                return None, f"values did not pass the field checks ({e})"
+        return records, why
 
     async def _read_with_selectors(
         self,
@@ -382,53 +407,87 @@ class ScraperPipeline:
     ) -> list[Any] | None:
         """Records read with selectors learned earlier, or None to ask the model.
 
-        The selectors must find the item blocks, fill each field about as often
-        as when they were learned, give about as many records as earlier pages
-        and pass the same field-type checks as the model's answer.
+        A wrapper that doesn't fit gives way to the one it replaced, if that fits.
+        Every SPOT_CHECK_EVERY-th accepted read is not used: the model reads the
+        page too and :meth:`_learn_selectors` compares the two answers.
         """
+        self._spot = None
+        self._stale = None
         if self._wrappers is None or not expect_list:
             return None
         key = WrapperStore.key(url, schema_description)
         try:
             wrapper = await asyncio.to_thread(self._wrappers.get, key)
+            if wrapper is None:
+                return None
+            records, why = await asyncio.to_thread(self._try_wrapper, raw_html, wrapper, schema_description, usual)
+            if records is None and wrapper.previous:
+                older = Wrapper.from_dict(wrapper.previous)
+                back, _ = await asyncio.to_thread(self._try_wrapper, raw_html, older, schema_description, usual)
+                if back is not None:
+                    wrapper, records = older, back
+                    logger.info("Page %d: the newer selectors didn't fit; went back to the ones before.", page)
+                    self._emit("selectors_rolled_back", page=page)
+            if records is None:
+                wrapper.rejects += 1
+                self._stale = wrapper
+                await asyncio.to_thread(self._wrappers.set, key, wrapper)
+                logger.info("Learned selectors not used on page %d: %s", page, why)
+                self._emit("selectors_rejected", page=page, reason=why)
+                return None
+            wrapper.uses += 1
+            await asyncio.to_thread(self._wrappers.set, key, wrapper)
+            if wrapper.uses % SPOT_CHECK_EVERY == 0:
+                logger.info("Page %d: checking the learned selectors against the model.", page)
+                self._spot, self._stale = records, wrapper
+                self._emit("selectors_check", page=page)
+                return None
         except Exception as e:  # a broken store must not break a run
-            logger.warning("Selector store read failed: %s", e)
-            return None
-        if wrapper is None:
-            return None
-        records, why = await asyncio.to_thread(apply_wrapper, raw_html, wrapper)
-        if records is not None and usual and len(records) < usual * SHORT_PAGE_SHARE:
-            records, why = None, f"only {len(records)} records, earlier pages had {usual} or more"
-        if records is not None:
-            try:
-                records = self._validator.validate_fields(records, parse_schema_fields(schema_description))
-            except ValidationError as e:
-                records, why = None, f"values did not pass the field checks ({e})"
-        if records is None:
-            logger.info("Learned selectors not used on page %d: %s", page, why)
-            self._emit("selectors_rejected", page=page, reason=why)
+            logger.warning("Selector store failed: %s", e)
+            self._spot = self._stale = None
             return None
         logger.info("Page %d read with learned selectors (%d records, no model call).", page, len(records))
         self.selector_pages.append(page)
         self._emit("selectors_used", page=page, items=len(records))
         return records
 
-    async def _learn_selectors(self, raw_html: str, url: str, schema_description: str, data: list[Any]) -> None:
-        """Work out selectors from the model's answer and keep them for the next pages."""
+    async def _learn_selectors(
+        self, raw_html: str, url: str, schema_description: str, data: list[Any], page: int
+    ) -> None:
+        """Keep selectors worked out from the model's answer for the next pages.
+
+        Also settles what :meth:`_read_with_selectors` left open: a spot-check
+        (the old selectors are kept if they agree with the model, dropped if
+        not) or a page the old selectors didn't fit (they are replaced, and
+        remembered for going back, or dropped once they keep failing).
+        """
         if self._wrappers is None:
             return
         key = WrapperStore.key(url, schema_description)
+        old, checked = self._stale, self._spot
         try:
+            if old is not None and checked is not None:
+                share = agreement(old, checked, data)
+                if share >= SPOT_CHECK_AGREEMENT:
+                    logger.info("Learned selectors agree with the model on %.0f%% of values.", share * 100)
+                    self._emit("selectors_checked", page=page, agreement=round(share, 3))
+                    return
+                old.drifts += 1
+                logger.warning("Learned selectors disagree with the model (%.0f%% agree); learning them again.", share * 100)
+                self._emit("selectors_drift", page=page, agreement=round(share, 3))
             wrapper, why = await asyncio.to_thread(
                 learn_wrapper, raw_html, data, parse_schema_fields(schema_description)
             )
             if wrapper is not None:
+                if old is not None and checked is None:
+                    wrapper.replacing(old)  # a layout change: keep the old one in case this was a one-off page
                 await asyncio.to_thread(self._wrappers.set, key, wrapper)
                 logger.info("Learned selectors for later pages (%d fields).", len(wrapper.fields))
-            else:
-                # An old wrapper that just failed on this page must not be tried again.
-                await asyncio.to_thread(self._wrappers.delete, key)
-                logger.info("No selectors learned: %s", why)
+                return
+            logger.info("No selectors learned: %s", why)
+            if old is not None and (checked is not None or old.failing):
+                await asyncio.to_thread(self._wrappers.delete, key)  # it gave wrong values, or keeps not fitting
+            # otherwise keep the old selectors: this page may just have been unusual
         except Exception as e:  # learning is optional
             logger.warning("Learning selectors failed: %s", e)
 
