@@ -376,17 +376,59 @@ def test_no_schema_for_models_that_do_not_support_it():
     assert result == "[]"
 
 
-def test_refused_schema_is_retried_on_the_same_model_without_it():
-    refusal = api_error(groq.BadRequestError, 400, "json_validate_failed")
-    b, fake = make_brain([refusal, '[{"title":"A"}]'])
+def refusal(code="json_validate_failed"):
+    return api_error(groq.BadRequestError, 400, code)
+
+
+def test_a_passing_refusal_is_retried_with_the_schema():
+    b, fake = make_brain([refusal(), '{"items":[{"title":"A"}]}'])
     calls = spy_on(fake)
 
     result = extract_typed(b)
 
     assert [c["model"] for c in calls] == [MODELS[0], MODELS[0]]
-    assert "response_format" in calls[0]
-    assert "response_format" not in calls[1]
+    assert all("response_format" in c for c in calls)
     assert result == '[{"title":"A"}]'
+
+
+def test_two_refusals_in_a_row_fall_back_to_no_schema_on_the_same_model():
+    b, fake = make_brain([refusal(), refusal(), '[{"title":"A"}]'])
+    calls = spy_on(fake)
+
+    result = extract_typed(b)
+
+    assert [c["model"] for c in calls] == [MODELS[0]] * 3
+    assert ["response_format" in c for c in calls] == [True, True, False]
+    assert result == '[{"title":"A"}]'
+
+
+def test_a_different_refusal_skips_the_retry_and_drops_the_schema():
+    b, fake = make_brain([refusal("invalid_request_error"), '[{"title":"A"}]'])
+    calls = spy_on(fake)
+
+    result = extract_typed(b)
+
+    assert ["response_format" in c for c in calls] == [True, False]
+    assert result == '[{"title":"A"}]'
+
+
+def test_a_model_error_is_not_retried_and_fails_over():
+    b, fake = make_brain([refusal("model_not_found"), '{"items":[{"title":"A"}]}'])
+    calls = spy_on(fake)
+
+    result = extract_typed(b)
+
+    assert [c["model"] for c in calls] == [MODELS[0], MODELS[1]]
+    assert result == '[{"title":"A"}]'
+
+
+def test_a_request_without_a_schema_is_never_retried_for_a_refusal():
+    b, fake = make_brain([refusal()])
+    calls = spy_on(fake)
+
+    with pytest.raises(groq.BadRequestError):
+        extract(b)
+    assert len(calls) == 1
 
 
 def test_bad_request_without_a_schema_still_raises():
