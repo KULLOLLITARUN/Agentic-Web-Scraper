@@ -46,6 +46,13 @@ MIN_TOKEN_BUDGET = 1000
 CHARS_PER_TOKEN = 3.2
 # Wait before retrying a request rejected as too large for the TPM limit.
 TOO_LARGE_RETRY_DELAY = 3
+# How many times one model is retried with a smaller cap after a 413 before the
+# next model is tried. Near the limit a 413 is intermittent, so one smaller
+# request can be refused too; a weaker fallback model is the costlier outcome.
+MAX_SHRINKS = 3
+SHRINK_FACTOR = 0.6
+# Extra tokens cut beyond the amount a 413 says the request was over by.
+SHRINK_MARGIN = 100
 # A per-minute rate limit that clears within this many seconds is waited out
 # on the same model; longer waits (the daily limit) fail over instead.
 MAX_RATE_WAIT = 20
@@ -171,7 +178,9 @@ class Brain:
         for model_name in self._models:
             token_budget = _token_budget(model_name, len(SYSTEM_PROMPT) + len(user_prompt))
 
-            for retry_smaller in (True, False):
+            shrinks = 0
+            waited = False
+            while True:
                 try:
                     content = await self._request(model_name, user_prompt, token_budget, schema)
                 except groq.APIError as e:
@@ -179,19 +188,24 @@ class Brain:
                         # The same error would hit every model (bad key, bad request),
                         # so surface it instead of hiding it behind a failover.
                         raise
-                    if retry_smaller and _too_large_for_tpm(e) and token_budget > MIN_TOKEN_BUDGET:
+                    if _too_large_for_tpm(e) and shrinks < MAX_SHRINKS and token_budget > MIN_TOKEN_BUDGET:
                         # The prompt took more tokens than estimated (tables and
                         # numbers do). The same model usually takes a smaller cap
                         # a moment later, and it beats the fallback by far.
-                        token_budget = max(MIN_TOKEN_BUDGET, int(token_budget * 0.6))
-                        logger.warning("%s: request too large for the TPM limit; retrying with budget=%d.", model_name, token_budget)
+                        shrinks += 1
+                        token_budget = _smaller_budget(token_budget, e)
+                        logger.warning(
+                            "%s: request too large for the TPM limit; retrying with budget=%d (try %d of %d).",
+                            model_name, token_budget, shrinks, MAX_SHRINKS,
+                        )
                         await asyncio.sleep(TOO_LARGE_RETRY_DELAY)
                         continue
                     wait = _retry_after(e) if isinstance(e, groq.RateLimitError) else None
-                    if retry_smaller and wait is not None and wait <= MAX_RATE_WAIT:
+                    if not waited and wait is not None and wait <= MAX_RATE_WAIT:
                         # A second request soon after the first (the rest of a
                         # page, the next part) goes over the minute's tokens;
                         # the main model is worth a few seconds' wait.
+                        waited = True
                         logger.warning("%s: rate limited; retrying in %.1fs.", model_name, wait)
                         await asyncio.sleep(wait)
                         continue
@@ -374,6 +388,30 @@ def _retry_after(error: groq.APIError) -> float | None:
 def _too_large_for_tpm(error: groq.APIError) -> bool:
     """A 413 "request too large ... tokens per minute": prompt + max_tokens over the limit."""
     return getattr(error, "status_code", None) == 413 and _error_code(error) == "rate_limit_exceeded"
+
+
+def _tpm_overshoot(error: groq.APIError) -> int | None:
+    """How many tokens over the limit a 413 says the request was ("Limit 8000, Requested 9500"), if it says."""
+    body = error.body if isinstance(error.body, dict) else {}
+    inner = body.get("error") if isinstance(body.get("error"), dict) else body
+    match = re.search(r"Limit (\d+), Requested (\d+)", f"{inner.get('message', '')} {error}")
+    if not match:
+        return None
+    return max(0, int(match.group(2)) - int(match.group(1)))
+
+
+def _smaller_budget(budget: int, error: groq.APIError) -> int:
+    """The output cap to retry with after a 413: cut by a share, or by the reported overshoot if that is more.
+
+    Groq counts less than the whole cap toward "Requested" (the same prompt read
+    14172, 14468 and 14506 at caps of 100, 1000 and 3000), so cutting only by the
+    overshoot can fall short; the share keeps each step meaningful.
+    """
+    smaller = int(budget * SHRINK_FACTOR)
+    over = _tpm_overshoot(error)
+    if over:
+        smaller = min(smaller, budget - over - SHRINK_MARGIN)
+    return max(MIN_TOKEN_BUDGET, smaller)
 
 
 def _should_failover(error: groq.APIError) -> bool:
