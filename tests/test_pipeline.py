@@ -203,6 +203,48 @@ def test_does_not_loop_on_a_next_link_back_to_a_visited_page(monkeypatch):
     assert result["pages_scraped"] == 2
 
 
+def test_a_next_link_to_a_numbered_copy_of_the_page_is_skipped(monkeypatch):
+    # Scrape This Site's first page links "next" to ?page_num=1, which shows the same rows.
+    site = {
+        "https://site.test/1": page_html("one", "/1?p=1"),
+        "https://site.test/1?p=1": page_html("one", "/1?p=2"),
+        "https://site.test/1?p=2": page_html("two"),
+    }
+    result, events = run_pages(monkeypatch, site, ['[{"name": "one"}]', '[{"name": "two"}]'], max_pages=3)
+
+    assert result["data"] == [{"name": "one"}, {"name": "two"}]  # read once each, no duplicates
+    assert result["pages_scraped"] == 2
+    assert result["warnings"] == []
+    assert [e["page"] for e in events if e["type"] == "page_done"] == [1, 2]
+    skipped = [e for e in events if e["type"] == "page_skipped"]
+    assert [e["url"] for e in skipped] == ["https://site.test/1?p=1"]
+
+
+def test_a_skipped_copy_does_not_use_up_max_pages(monkeypatch):
+    site = {
+        "https://site.test/1": page_html("one", "/1?p=1"),
+        "https://site.test/1?p=1": page_html("one", "/1?p=2"),
+        "https://site.test/1?p=2": page_html("two", "/1?p=3"),
+        "https://site.test/1?p=3": page_html("three"),
+    }
+    result, _ = run_pages(monkeypatch, site, ['[{"name": "one"}]', '[{"name": "two"}]'], max_pages=2)
+
+    assert result["data"] == [{"name": "one"}, {"name": "two"}]
+    assert result["pages_scraped"] == 2
+
+
+def test_a_chain_of_copies_stops_after_the_allowed_repeats(monkeypatch):
+    site = {"https://site.test/1": page_html("one", "/c1")}
+    for n in range(1, pipeline_module.MAX_REPEATED_PAGES + 3):
+        site[f"https://site.test/c{n}"] = page_html("one", f"/c{n + 1}")
+    result, events = run_pages(monkeypatch, site, ['[{"name": "one"}]'], max_pages=20)
+
+    assert result["data"] == [{"name": "one"}]
+    assert result["pages_scraped"] == 1
+    fetched = [e["url"] for e in events if e.get("step") == "fetch"]
+    assert len(fetched) == 1 + pipeline_module.MAX_REPEATED_PAGES + 1
+
+
 def test_later_page_failure_keeps_earlier_items(monkeypatch):
     site = {"https://site.test/1": page_html("one", "/boom")}
     result, _ = run_pages(monkeypatch, site, ['[{"name": "one"}]'], max_pages=3)
@@ -792,7 +834,8 @@ def test_an_unusual_page_that_cannot_be_learned_from_does_not_cost_the_old_selec
 def test_selectors_that_keep_failing_are_dropped(monkeypatch):
     site = {"https://site.test/1": jobs_page(A, "/2")}
     for n in (2, 3, 4):
-        site[f"https://site.test/{n}"] = jobs_page(B, f"/{n + 1}", cls="redesigned")
+        # Different people on each page: pages with the same text would be skipped as repeats.
+        site[f"https://site.test/{n}"] = jobs_page([f"{name}{n}" for name in B], f"/{n + 1}", cls="redesigned")
     site["https://site.test/5"] = jobs_page(C)  # the old layout is back, but the old selectors are gone
     replies = [json.dumps(records(A)), INVENTED, INVENTED, INVENTED, json.dumps(records(C))]
     result, _, _ = run_learning(monkeypatch, site, replies, max_pages=5)

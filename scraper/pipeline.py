@@ -16,7 +16,7 @@ from scraper.brain import Brain, InputTooLargeError, PROMPT_VERSION, SYSTEM_PROM
 from scraper.cache import ExtractionCache
 from scraper.chunking import CHUNK_CHARS, OVERLAP_CHARS, merge_items, rest_after, split_text
 from scraper.locate import locate_records
-from scraper.pagination import find_next_page
+from scraper.pagination import find_next_page, page_fingerprint
 from scraper.robots import RobotsChecker
 from scraper.validator import (
     SchemaMismatchError, Validator, ValidationError, fully_typed_fields, parse_schema_fields,
@@ -46,6 +46,17 @@ MAX_REST_READS = 2
 MAX_SPLITS = 3
 #: Text shorter than this is not split further: it can't be the cause.
 MIN_SPLIT_CHARS = 1_000
+#: How many "next" pages in a row may turn out to repeat a page already read
+#: before pagination stops (some sites link page 1 to a numbered copy of itself).
+MAX_REPEATED_PAGES = 3
+
+
+class _RepeatedPage(Exception):
+    """The page just fetched shows what an earlier page showed; it is skipped, not read."""
+
+    def __init__(self, raw_html: str) -> None:
+        super().__init__("same content as an earlier page")
+        self.raw_html = raw_html
 
 
 def _open_cache() -> ExtractionCache | None:
@@ -125,6 +136,8 @@ class ScraperPipeline:
         self._on_event: Callable[[dict[str, Any]], None] | None = None
         self._screenshots = False
         self._layout: dict | None = None
+        #: Fingerprints of the pages read so far in this run (see page_fingerprint).
+        self._seen_pages: set[str] = set()
 
     def _emit(self, event_type: str, **fields: Any) -> None:
         """Report progress to the ``on_event`` callback, if one was given."""
@@ -217,6 +230,8 @@ class ScraperPipeline:
         page_url: str | None = url
         pages_scraped = 0
         page_counts: list[int] = []
+        repeats = 0  # "next" pages in a row that showed what an earlier page showed
+        self._seen_pages = set()
 
         async with Navigator(headless=headless, browser=browser) as nav:
             while page_url and pages_scraped < max_pages:
@@ -233,12 +248,24 @@ class ScraperPipeline:
                         nav, page_url, page, max_pages, schema_description,
                         expect_list, scroll, max_scrolls, usual=usual, load_more=load_more,
                     )
+                except _RepeatedPage as repeat:
+                    # The site's "next" led back to a page already read (the first
+                    # page's "next" can be a numbered copy of itself). Don't count
+                    # or read it again; go on from the link it has.
+                    repeats += 1
+                    logger.info("%s shows the same content as an earlier page; skipping it.", page_url)
+                    self._emit("page_skipped", page=page, url=page_url, reason="same content as an earlier page")
+                    page_url = (
+                        self._next_page(repeat.raw_html, page_url, visited) if repeats <= MAX_REPEATED_PAGES else None
+                    )
+                    continue
                 except Exception as e:
                     if page == 1:
                         raise
                     self._warn(warnings, f"Stopped after page {page - 1}: page {page} ({page_url}) failed: {e}")
                     break
 
+                repeats = 0
                 pages_scraped = page
                 for message in page_warnings:
                     self._warn(warnings, prefix + message)
@@ -336,6 +363,12 @@ class ScraperPipeline:
                 height=shot["height"],
                 image="data:image/jpeg;base64," + base64.b64encode(shot["jpeg"]).decode("ascii"),
             )
+
+        # ── A "next" page that repeats an earlier one is skipped, not read twice ──
+        fingerprint = await asyncio.to_thread(page_fingerprint, raw_html)
+        if fingerprint in self._seen_pages:
+            raise _RepeatedPage(raw_html)
+        self._seen_pages.add(fingerprint)
 
         # ── Learned selectors: read the page without the model when they fit ──
         read = await self._read_with_selectors(raw_html, url, page, schema_description, expect_list, usual)

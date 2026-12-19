@@ -4,6 +4,7 @@ pagination.py
 Find a page's "next page" link so the pipeline can follow it.
 """
 
+import hashlib
 import re
 from urllib.parse import urldefrag, urljoin
 
@@ -40,6 +41,20 @@ def find_next_page(raw_html: str, page_url: str) -> str | None:
             if url != current:
                 return url
     return None
+
+
+def page_fingerprint(raw_html: str) -> str:
+    """A hash of what a page shows: its visible text, whatever its URL or markup.
+
+    Two pages with the same fingerprint have the same content. Some sites link
+    "next" from their first page to a numbered URL of that same page
+    (``?page=1``); the fingerprint tells the pipeline it has read it already.
+    """
+    soup = BeautifulSoup(raw_html, "lxml")
+    for tag in soup(["script", "style", "noscript", "template"]):
+        tag.decompose()
+    text = " ".join(soup.get_text(" ").split())
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _by_rel(soup: BeautifulSoup) -> list[Tag]:

@@ -1,6 +1,6 @@
 import pytest
 
-from scraper.pagination import find_next_page
+from scraper.pagination import find_next_page, page_fingerprint
 
 BASE = "https://site.test/list/page-1.html"
 
@@ -42,3 +42,14 @@ def test_no_next_link(html):
 def test_prefers_rel_next_over_text():
     html = '<a href="/wrong">Next</a><a rel="next" href="/right">2</a>'
     assert find_next_page(html, BASE) == "https://site.test/right"
+
+
+def test_fingerprint_is_the_same_for_the_same_visible_text_in_other_markup():
+    a = "<html><head><script>var t = 1;</script></head><body><p>Boston  Bruins</p><a href='?p=1'>next</a></body></html>"
+    b = "<html><body><div><p>Boston Bruins</p></div><a href='?p=2' class='x'>next</a><style>p{}</style></body></html>"
+
+    assert page_fingerprint(a) == page_fingerprint(b)
+
+
+def test_fingerprint_differs_when_the_visible_text_differs():
+    assert page_fingerprint("<p>Boston Bruins</p>") != page_fingerprint("<p>Detroit Red Wings</p>")
