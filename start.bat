@@ -22,16 +22,13 @@ if not exist "%PYTHON_EXE%" (
 echo [1/2] Starting FastAPI Backend on http://127.0.0.1:8001...
 start "Markpull - Backend API" cmd /k "color 0A && title Markpull Backend (8001) && %PYTHON_EXE% -m uvicorn api.main:app --host 127.0.0.1 --port 8001"
 
-timeout /t 2 /nobreak >nul
-
 echo [2/2] Starting Vite React UI on http://localhost:5173...
 cd /d "%~dp0frontend"
 start "Markpull - App" cmd /k "color 0B && title Markpull App (5173) && npm run dev"
 
-timeout /t 2 /nobreak >nul
-
 echo.
-echo Opening browser to http://localhost:5173...
+echo Waiting for both servers, then opening the browser...
+powershell -NoProfile -Command "$d=(Get-Date).AddSeconds(60); foreach($u in 'http://127.0.0.1:8001/health','http://localhost:5173/'){ while((Get-Date) -lt $d){ try{ Invoke-WebRequest $u -UseBasicParsing -TimeoutSec 1 | Out-Null; break }catch{ Start-Sleep -Milliseconds 150 } } }"
 start http://localhost:5173
 
 echo.
