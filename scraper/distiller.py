@@ -193,8 +193,34 @@ def _inline_labels(soup: BeautifulSoup) -> None:
         for attr in ("title", "aria-label"):
             label = (tag.get(attr) or "").strip()
             if label and label.lower() not in visible.lower():
+                if _replace_cut_text(tag, visible, label):
+                    visible = label
+                    continue
                 tag.append(NavigableString(f" [{label}]"))
                 visible += f" {label}"
+
+
+_ELLIPSES = ("...", "\u2026")
+
+
+def _replace_cut_text(tag: Tag, visible: str, label: str) -> bool:
+    """Swap link text cut short with "..." for the full *label*, when it is its start.
+
+    ``<a title="A Light in the Attic">A Light in the ...</a>``: the cut text
+    followed by the full title in brackets reads as two values, and a model
+    sometimes copies the cut one. Only done when the tag holds that one piece
+    of text, and the text without its dots is the start of the label.
+    """
+    ending = next((e for e in _ELLIPSES if visible.endswith(e)), None)
+    strings = list(tag.stripped_strings)
+    if ending is None or len(strings) != 1:
+        return False
+    head = visible[: -len(ending)].rstrip()
+    if len(head) < 3 or len(label) <= len(head) or not label.lower().startswith(head.lower()):
+        return False
+    node = next(s for s in tag.descendants if isinstance(s, NavigableString) and s.strip())
+    node.replace_with(NavigableString(label))
+    return True
 
 
 def _inline_data_classes(soup: BeautifulSoup) -> None:

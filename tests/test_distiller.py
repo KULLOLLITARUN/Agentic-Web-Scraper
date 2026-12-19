@@ -76,8 +76,7 @@ def test_keeps_rating_class_full_title_and_image_alt_by_default():
     assert lines(text) == [
         "[image: A Light in the Attic]",
         "[star-rating Three]",
-        "A Light in the ...",
-        "[A Light in the Attic]",
+        "A Light in the Attic",  # the cut link text is replaced by the full title
         "£51.77",
         "In stock",
     ]
@@ -89,7 +88,7 @@ def test_links_and_image_urls_only_when_requested():
     assert text.startswith(LINK_HEADER.format(url="https://books.toscrape.com/"))
     assert "[image: A Light in the Attic <https://books.toscrape.com/media/a.jpg>] </catalogue/a-light_1000/index.html>" in text
     # Same URL again on the title link: text only.
-    assert "A Light in the ... [A Light in the Attic]\n" in text + "\n"
+    assert "\nA Light in the Attic\n" in text + "\n"
     assert text.count("a-light_1000") == 1
 
 
@@ -193,7 +192,8 @@ def test_markdown_still_surfaces_attribute_data():
     text = md('<article><h3><a title="A Light in the Attic">A Light in the ...</a></h3>'
               '<p class="star-rating Three"></p><img src="x.jpg" alt="cover"></article>')
 
-    assert "[A Light in the Attic]" in text
+    assert "### A Light in the Attic" in text
+    assert "A Light in the ..." not in text
     assert "[star-rating Three]" in text
     assert "[image: cover]" in text
 
@@ -214,3 +214,28 @@ def test_markdown_is_truncated_like_text():
     text = d.distill("<p>" + "x" * 5000 + "</p>", markdown=True)
 
     assert d.truncated and text == "x" * 1000 + TRUNCATION_SUFFIX
+
+
+def test_link_text_cut_with_unicode_ellipsis_is_replaced_by_the_full_title():
+    text = Distiller().distill('<h3><a href="/b" title="Rip it Up and Start Again">Rip it Up and \u2026</a></h3>')
+
+    assert lines(text) == ["Rip it Up and Start Again"]
+
+
+def test_full_title_is_not_repeated_when_the_link_text_is_not_cut():
+    text = Distiller().distill('<a href="/b" title="Tipping the Velvet">Tipping the Velvet</a>')
+
+    assert lines(text) == ["Tipping the Velvet"]
+
+
+def test_a_label_that_does_not_continue_the_text_is_added_not_swapped_in():
+    # "Read more..." is not the start of the title, so both stay: the label is extra information.
+    text = Distiller().distill('<a href="/b" title="Quarterly report 2024">Read more...</a>')
+
+    assert lines(text) == ["Read more...", "[Quarterly report 2024]"]
+
+
+def test_a_link_with_more_than_the_cut_text_keeps_its_other_text():
+    html = '<a href="/b" title="A Light in the Attic"><b>New</b> A Light in the ...</a>'
+
+    assert lines(Distiller().distill(html)) == ["New", "A Light in the ...", "[A Light in the Attic]"]
