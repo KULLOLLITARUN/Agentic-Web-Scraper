@@ -9,11 +9,11 @@ from scraper import brain as brain_module
 from scraper.brain import MODELS, Brain
 
 
-def api_error(cls, status, code=None):
+def api_error(cls, status, code=None, message="boom"):
     request = httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions")
     response = httpx.Response(status, request=request)
-    body = {"error": {"message": "boom", "code": code}} if code else None
-    return cls("boom", response=response, body=body)
+    body = {"error": {"message": message, "code": code}} if code else None
+    return cls(message, response=response, body=body)
 
 
 def reply(text, finish_reason="stop"):
@@ -255,15 +255,78 @@ def test_tpm_413_retries_same_model_with_smaller_budget():
     assert b.model_used == MODELS[0]
 
 
-def test_second_tpm_413_fails_over():
+def test_a_second_tpm_413_is_retried_on_the_same_model_with_a_smaller_budget():
     too_large = api_error(groq.APIStatusError, 413, code="rate_limit_exceeded")
     b, fake = make_brain([too_large, too_large, "[]"])
     budgets = budgets_spy(fake)
 
+    assert extract(b) == "[]"
+
+    assert [m for m, _ in budgets] == [MODELS[0]] * 3
+    sizes = [size for _, size in budgets]
+    assert sizes[0] > sizes[1] > sizes[2]
+    assert b.model_used == MODELS[0]
+
+
+def test_tpm_413_fails_over_once_the_retries_are_used_up():
+    too_large = api_error(groq.APIStatusError, 413, code="rate_limit_exceeded")
+    tries = brain_module.MAX_SHRINKS + 1
+    b, fake = make_brain([too_large] * tries + ["[]"])
+    budgets = budgets_spy(fake)
+
     extract(b)
 
-    assert [m for m, _ in budgets] == [MODELS[0], MODELS[0], MODELS[1]]
+    assert [m for m, _ in budgets] == [MODELS[0]] * tries + [MODELS[1]]
     assert b.model_used == MODELS[1]
+
+
+def test_tpm_413_stops_shrinking_at_the_minimum_budget():
+    too_large = api_error(groq.APIStatusError, 413, code="rate_limit_exceeded")
+    # Both gpt-oss models are refused on every try; qwen (a fixed small cap) answers.
+    b, fake = make_brain([too_large] * (2 * (brain_module.MAX_SHRINKS + 1)) + ["[]"])
+    budgets = budgets_spy(fake)
+
+    extract(b)
+
+    gpt_oss = [size for model, size in budgets if "gpt-oss" in model]
+    assert min(gpt_oss) >= brain_module.MIN_TOKEN_BUDGET
+    assert b.model_used == MODELS[2]
+
+
+def too_large_by(limit, requested):
+    message = (
+        "Request too large for model `x` in organization `org_1` service tier `on_demand` "
+        f"on tokens per minute (TPM): Limit {limit}, Requested {requested}, please reduce your message size."
+    )
+    return api_error(groq.APIStatusError, 413, code="rate_limit_exceeded", message=message)
+
+
+def test_413_cuts_the_budget_by_the_reported_overshoot_when_that_is_more_than_the_share():
+    # 6000-token cap, over by 4000: a 40% cut (to 3600) would still be over.
+    error = too_large_by(8000, 12000)
+    assert brain_module._smaller_budget(6000, error) == 1900
+    assert brain_module._smaller_budget(6000, error) < int(6000 * brain_module.SHRINK_FACTOR)
+
+
+def test_413_cuts_by_the_share_when_the_overshoot_is_small_or_unknown():
+    assert brain_module._smaller_budget(6000, too_large_by(8000, 8050)) == int(6000 * brain_module.SHRINK_FACTOR)
+    plain = api_error(groq.APIStatusError, 413, code="rate_limit_exceeded")
+    assert brain_module._smaller_budget(6000, plain) == int(6000 * brain_module.SHRINK_FACTOR)
+    assert brain_module._tpm_overshoot(plain) is None
+
+
+def test_413_budget_never_goes_below_the_minimum():
+    assert brain_module._smaller_budget(1500, too_large_by(8000, 20000)) == brain_module.MIN_TOKEN_BUDGET
+
+
+def test_rate_limit_wait_still_works_after_a_413_retry():
+    too_large = api_error(groq.APIStatusError, 413, code="rate_limit_exceeded")
+    b, fake = make_brain([too_large, rate_limited(), "[]"])
+
+    assert extract(b) == "[]"
+
+    assert fake.models == [MODELS[0]] * 3
+    assert b.model_used == MODELS[0]
 
 
 def rate_limited(message="Rate limit reached. Please try again in 7.5s.", retry_after=None):
