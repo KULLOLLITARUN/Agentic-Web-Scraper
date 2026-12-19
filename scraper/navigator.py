@@ -9,7 +9,6 @@ import logging
 import re
 import sys
 from urllib.parse import urlsplit
-from typing import Any
 from playwright.async_api import (
     async_playwright,
     Page,
