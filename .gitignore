@@ -17,3 +17,6 @@ design/
 
 # Extraction cache (scraper/cache.py)
 .cache/
+
+# Local history database from another tool
+.aegisscan_history.db

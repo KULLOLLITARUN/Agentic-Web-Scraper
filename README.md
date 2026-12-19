@@ -113,7 +113,12 @@ On Windows, run `start.bat`. It opens two windows:
 - **Backend:** `http://127.0.0.1:8001` (API docs at `/docs`)
 - **App:** `http://localhost:5173`
 
-Port 8001 is used so the backend doesn't clash with other local apps on 8000. The API accepts browser requests from `localhost` / `127.0.0.1` on any port; to host the app elsewhere, list its address in `.env` as `CORS_ORIGINS=https://your-site.example`.
+Both launchers (`start.bat`, `start-dev.ps1`) start the two servers together and open the browser once both answer. Two optional environment variables change what they use:
+
+- `MARKPULL_PORT`: the backend port (default `8001`, so it doesn't clash with other local apps on 8000). The launchers pass it on to the app, so nothing else needs editing.
+- `MARKPULL_PYTHON`: the full path of the `python.exe` that has the requirements installed. Without it the launchers use the project's `.venv`, then the usual per-user Python 3.12 install, then the `py` launcher.
+
+The port can also be changed per browser in the app's Settings. The API accepts browser requests from `localhost` / `127.0.0.1` on any port; to host the app elsewhere, list its address in `.env` as `CORS_ORIGINS=https://your-site.example`.
 
 Run the tests with `py -m pytest -q`.
 

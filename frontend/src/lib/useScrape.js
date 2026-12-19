@@ -1,5 +1,6 @@
 import { useCallback, useReducer, useRef } from 'react';
 import { readNdjson } from './ndjson';
+import { DEFAULT_BACKEND_URL } from './backend';
 
 export const STEPS = ['fetch', 'distill', 'infer', 'validate'];
 
@@ -191,7 +192,7 @@ export function useScrape() {
     dispatch({ type: 'start', startedAt: performance.now(), request: { url: params.url, schema: params.schema, maxPages } });
 
     try {
-      const base = (params.backendUrl || 'http://localhost:8001').replace(/\/$/, '');
+      const base = (params.backendUrl || DEFAULT_BACKEND_URL).replace(/\/$/, '');
       const response = await fetch(`${base}/scrape/stream`, {
         method: 'POST',
         signal: controller.signal,

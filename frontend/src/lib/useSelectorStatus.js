@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { DEFAULT_BACKEND_URL } from './backend';
 
 /**
  * Whether selectors are saved for this site and request, asked of the backend
@@ -17,7 +18,7 @@ export function useSelectorStatus({ base, url, schema, enabled }) {
     setState((s) => ({ state: 'loading', info: s.info }));
     const timer = setTimeout(async () => {
       try {
-        const response = await fetch(`${(base || 'http://localhost:8001').replace(/\/$/, '')}/selectors/status`, {
+        const response = await fetch(`${(base || DEFAULT_BACKEND_URL).replace(/\/$/, '')}/selectors/status`, {
           method: 'POST',
           signal: controller.signal,
           headers: { 'Content-Type': 'application/json' },

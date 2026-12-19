@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import Modal from './Modal';
+import { DEFAULT_BACKEND_URL } from '../lib/backend';
 
 const DEFAULTS = {
   apiKey: '',
   model: '',
-  backendUrl: 'http://localhost:8001',
+  backendUrl: DEFAULT_BACKEND_URL,
   maxChars: 40000,
 };
 

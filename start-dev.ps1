@@ -9,14 +9,25 @@ $ROOT_DIR = $PSScriptRoot
 $env:VIRTUAL_ENV = $null
 $env:PYTHONHOME = $null
 
-$pythonExe = "C:\Users\Kullo\AppData\Local\Programs\Python\Python312\python.exe"
-if (-not (Test-Path $pythonExe)) {
-    $pythonExe = "py"
+# Settings (environment variables, all optional):
+#   MARKPULL_PORT    backend port, default 8001
+#   MARKPULL_PYTHON  full path of the python.exe that has the requirements installed
+$port = if ($env:MARKPULL_PORT) { $env:MARKPULL_PORT } else { "8001" }
+$env:VITE_BACKEND_URL = "http://localhost:$port"   # where the UI looks for the backend
+
+# Python: MARKPULL_PYTHON, then the project's .venv, then the usual per-user
+# Python 3.12 install, then the py launcher.
+$pythonExe = "py"
+foreach ($candidate in @(
+        $env:MARKPULL_PYTHON,
+        (Join-Path $ROOT_DIR ".venv\Scripts\python.exe"),
+        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python312\python.exe"))) {
+    if ($candidate -and (Test-Path $candidate)) { $pythonExe = $candidate; break }
 }
 
-# 2. Start FastAPI backend on Port 8001 (the port the UI and Vite proxy use)
-Write-Host "`n[1/2] Starting FastAPI Backend on http://127.0.0.1:8001..." -ForegroundColor Cyan
-$backendProcess = Start-Process -FilePath $pythonExe -ArgumentList "-m", "uvicorn", "api.main:app", "--host", "127.0.0.1", "--port", "8001" -WorkingDirectory $ROOT_DIR -PassThru
+# 2. Start FastAPI backend (the port the UI and Vite proxy use)
+Write-Host "`n[1/2] Starting FastAPI Backend on http://127.0.0.1:$port..." -ForegroundColor Cyan
+$backendProcess = Start-Process -FilePath $pythonExe -ArgumentList "-m", "uvicorn", "api.main:app", "--host", "127.0.0.1", "--port", $port -WorkingDirectory $ROOT_DIR -PassThru
 
 # 3. Start Vite React Frontend on Port 5173
 Write-Host "[2/2] Starting Vite Frontend on http://localhost:5173..." -ForegroundColor Green
@@ -32,11 +43,11 @@ function Wait-Ready($url, $seconds = 60) {
     return $false
 }
 Write-Host "Waiting for both servers..." -ForegroundColor DarkGray
-if (-not (Wait-Ready "http://127.0.0.1:8001/health")) { Write-Host "Backend did not answer on 8001. Check its window for errors." -ForegroundColor Red }
+if (-not (Wait-Ready "http://127.0.0.1:$port/health")) { Write-Host "Backend did not answer on $port. Check its window for errors." -ForegroundColor Red }
 if (-not (Wait-Ready "http://localhost:5173/")) { Write-Host "UI did not answer on 5173. Check its window for errors." -ForegroundColor Red }
 Start-Process "http://localhost:5173"
 
 Write-Host "`n[SUCCESS] System Online:" -ForegroundColor Green
 Write-Host "  - UI Workbench: http://localhost:5173" -ForegroundColor White
-Write-Host "  - API Swagger:  http://localhost:8001/docs" -ForegroundColor White
+Write-Host "  - API Swagger:  http://localhost:$port/docs" -ForegroundColor White
 Write-Host "`nPress Ctrl+C or close the terminal windows to stop." -ForegroundColor DarkGray

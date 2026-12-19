@@ -9,6 +9,7 @@ import { useScrape } from './lib/useScrape';
 import { useSelectorStatus } from './lib/useSelectorStatus';
 import { parseFields } from './lib/schema';
 import { appTitle } from './lib/brand';
+import { DEFAULT_BACKEND_URL } from './lib/backend';
 
 const LEGACY_DEFAULT_MODEL = 'qwen/qwen3.8-27b';
 
@@ -43,7 +44,7 @@ export default function App() {
   const [pane, setPane] = useState('found'); // phones: which panel is showing
   const [focus, setFocus] = useState(null); // record shown on both the page and in the results
   const [flash, setFlash] = useState({ i: null, n: 0 }); // a record clicked in the results: its mark blinks
-  const [config, setConfig] = useState({ apiKey: '', model: '', backendUrl: 'http://localhost:8001', maxChars: 40000 });
+  const [config, setConfig] = useState({ apiKey: '', model: '', backendUrl: DEFAULT_BACKEND_URL, maxChars: 40000 });
   const [history, setHistory] = useState([]);
   const [saved, setSaved] = useState([]); // requests kept to run again: { id, url, what, fields, useFields, options }
   const [runCount, setRunCount] = useState(0); // every run ever started here, for 'No. 0042'
