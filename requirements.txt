@@ -7,10 +7,12 @@ groq>=1.5.0
 playwright>=1.63.0   # then run: playwright install chromium
 beautifulsoup4>=4.14
 lxml>=6.0
+httpx>=0.28        # robots.txt checks (and the API tests)
+diskcache>=5.6     # extraction cache
 
 # CLI
 rich>=13.9
 
 # Tests (py -m pytest)
 pytest>=9.0
-httpx>=0.28
+

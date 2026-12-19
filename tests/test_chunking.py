@@ -114,3 +114,41 @@ def test_rest_after_is_none_when_only_the_footer_follows():
 def test_rest_after_needs_items_it_can_find():
     assert rest_after(job_text(JOBS), [{"title": "Not on the page", "company": "X"}] * 2) is None
     assert rest_after(job_text(JOBS), as_items(JOBS[:1])) is None
+
+
+# ── rest_after on markdown page text ────────────────────────────────────────
+MD_JOBS = [{"title": f"AI / ML Engineer {n}", "company": "Accenture", "exp": "2-5 Yrs"} for n in range(1, 5)]
+
+
+def md_jobs_page(line):
+    return "\n".join(line(j) for j in [{"title": f"AI / ML Engineer {n}", "company": "Accenture", "exp": "2-5 Yrs"} for n in range(1, 9)])
+
+
+def test_rest_after_finds_unread_items_in_plain_text():
+    text = md_jobs_page(lambda j: f"{j['title']}\n{j['company']}\n{j['exp']}")
+
+    assert rest_after(text, MD_JOBS[:3] + [MD_JOBS[3]]) is not None
+
+
+def test_rest_after_finds_unread_items_in_markdown_lists():
+    text = md_jobs_page(lambda j: f"- {j['title']}\n  - {j['company']}\n  - {j['exp']}")
+
+    assert rest_after(text, MD_JOBS) is not None
+
+
+def test_rest_after_finds_unread_items_in_markdown_table_rows():
+    text = md_jobs_page(lambda j: f"| {j['title']} | {j['company']} | {j['exp']} |")
+
+    assert rest_after(text, MD_JOBS) is not None
+
+
+def test_rest_after_finds_unread_items_behind_markdown_links():
+    text = md_jobs_page(lambda j: f"## [{j['title']}](/job/{j['title'][-1]})\n{j['company']}\n{j['exp']}")
+
+    assert rest_after(text, MD_JOBS) is not None
+
+
+def test_rest_after_ignores_a_markdown_footer():
+    text = "\n".join(f"- {j['title']}\n  - {j['company']}\n  - {j['exp']}" for j in MD_JOBS) + "\n- About us\n- Contact\n- Terms"
+
+    assert rest_after(text, MD_JOBS) is None

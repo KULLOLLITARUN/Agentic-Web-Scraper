@@ -295,3 +295,154 @@ def test_retry_after_reads_header_then_message():
     assert brain_module._retry_after(rate_limited("try again in 640ms")) == 0.64
     assert brain_module._retry_after(rate_limited("try again in 1m2s")) == 62.0
     assert brain_module._retry_after(rate_limited("no hint")) is None
+
+
+# ── JSON schema output ───────────────────────────────────────────────────────
+
+FIELDS = {"title": "string", "price": "float", "in_stock": "bool", "tags": "list"}
+
+
+def spy_on(fake):
+    """Record every request's keyword arguments."""
+    calls = []
+    original = fake.create
+
+    async def spy(**kw):
+        calls.append(kw)
+        return await original(**kw)
+
+    fake.create = spy
+    return calls
+
+
+def extract_typed(b, expect_list=True):
+    return asyncio.run(
+        b.extract(cleaned_text="page text", schema_description="x", fields=FIELDS, expect_list=expect_list)
+    )
+
+
+def test_schema_has_every_field_nullable_and_wraps_a_list():
+    schema = brain_module.build_response_schema(FIELDS)
+    record = schema["properties"]["items"]["items"]
+
+    assert schema["required"] == ["items"]
+    assert record["required"] == list(FIELDS)
+    assert record["additionalProperties"] is True  # fields the parser could not read stay allowed
+    assert record["properties"]["price"] == {"type": ["number", "null"]}
+    assert record["properties"]["in_stock"] == {"type": ["boolean", "null"]}
+    assert record["properties"]["tags"] == {"type": ["array", "null"]}
+
+
+def test_single_record_schema_is_not_wrapped():
+    schema = brain_module.build_response_schema(FIELDS, expect_list=False)
+
+    assert schema["required"] == list(FIELDS)
+
+
+def test_gpt_oss_gets_the_schema_and_the_list_is_unwrapped():
+    b, fake = make_brain(['{"items":[{"title":"A","price":1.5,"in_stock":true,"tags":[]}]}'])
+    calls = spy_on(fake)
+
+    result = extract_typed(b)
+
+    assert calls[0]["response_format"]["type"] == "json_schema"
+    assert calls[0]["response_format"]["json_schema"]["schema"]["required"] == ["items"]
+    assert result == '[{"title":"A","price":1.5,"in_stock":true,"tags":[]}]'
+
+
+def test_single_record_reply_is_returned_as_is():
+    reply_text = '{"title":"A","price":1.5,"in_stock":true,"tags":[]}'
+    b, _ = make_brain([reply_text])
+
+    assert extract_typed(b, expect_list=False) == reply_text
+
+
+def test_no_schema_without_typed_fields():
+    b, fake = make_brain(["[]"])
+    calls = spy_on(fake)
+
+    extract(b)
+
+    assert "response_format" not in calls[0]
+
+
+def test_no_schema_for_models_that_do_not_support_it():
+    b, fake = make_brain(["[]"], model="qwen/qwen3.8-27b")
+    calls = spy_on(fake)
+
+    result = extract_typed(b)
+
+    assert "response_format" not in calls[0]
+    assert result == "[]"
+
+
+def refusal(code="json_validate_failed"):
+    return api_error(groq.BadRequestError, 400, code)
+
+
+def test_a_passing_refusal_is_retried_with_the_schema():
+    b, fake = make_brain([refusal(), '{"items":[{"title":"A"}]}'])
+    calls = spy_on(fake)
+
+    result = extract_typed(b)
+
+    assert [c["model"] for c in calls] == [MODELS[0], MODELS[0]]
+    assert all("response_format" in c for c in calls)
+    assert result == '[{"title":"A"}]'
+
+
+def test_two_refusals_in_a_row_fall_back_to_no_schema_on_the_same_model():
+    b, fake = make_brain([refusal(), refusal(), '[{"title":"A"}]'])
+    calls = spy_on(fake)
+
+    result = extract_typed(b)
+
+    assert [c["model"] for c in calls] == [MODELS[0]] * 3
+    assert ["response_format" in c for c in calls] == [True, True, False]
+    assert result == '[{"title":"A"}]'
+
+
+def test_a_different_refusal_skips_the_retry_and_drops_the_schema():
+    b, fake = make_brain([refusal("invalid_request_error"), '[{"title":"A"}]'])
+    calls = spy_on(fake)
+
+    result = extract_typed(b)
+
+    assert ["response_format" in c for c in calls] == [True, False]
+    assert result == '[{"title":"A"}]'
+
+
+def test_a_model_error_is_not_retried_and_fails_over():
+    b, fake = make_brain([refusal("model_not_found"), '{"items":[{"title":"A"}]}'])
+    calls = spy_on(fake)
+
+    result = extract_typed(b)
+
+    assert [c["model"] for c in calls] == [MODELS[0], MODELS[1]]
+    assert result == '[{"title":"A"}]'
+
+
+def test_a_request_without_a_schema_is_never_retried_for_a_refusal():
+    b, fake = make_brain([refusal()])
+    calls = spy_on(fake)
+
+    with pytest.raises(groq.BadRequestError):
+        extract(b)
+    assert len(calls) == 1
+
+
+def test_bad_request_without_a_schema_still_raises():
+    b, _ = make_brain([api_error(groq.BadRequestError, 400, "json_validate_failed")])
+
+    with pytest.raises(groq.BadRequestError):
+        extract(b)
+
+
+def test_cut_off_schema_reply_keeps_its_complete_items():
+    cut = '{"items":[{"title":"A","price":1,"in_stock":true,"tags":[]},{"title":"B","pri'
+    b, _ = make_brain([(cut, "length")])
+
+    result = extract_typed(b)
+
+    assert result.startswith('[{"title":"A"')
+    assert b.truncated is True

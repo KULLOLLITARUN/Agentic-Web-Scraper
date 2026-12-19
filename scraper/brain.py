@@ -6,6 +6,7 @@ Equipped with multi-model auto-failover to handle Groq rate limits.
 """
 
 import asyncio
+import json
 import os
 import re
 import logging
@@ -21,6 +22,10 @@ SYSTEM_PROMPT = (
     "Return ONLY the JSON object or array. "
     "No markdown fences, no explanation, no thinking blocks, just raw JSON."
 )
+
+# Bump when the prompt text or how a reply is requested changes, so cached
+# results from the old wording aren't reused (scraper.cache includes it in its key).
+PROMPT_VERSION = 1
 
 # Multi-model pool with auto-failover.
 # openai/gpt-oss-120b has much higher token throughput than qwen's 1000 OTPM ceiling.
@@ -44,6 +49,32 @@ TOO_LARGE_RETRY_DELAY = 3
 # A per-minute rate limit that clears within this many seconds is waited out
 # on the same model; longer waits (the daily limit) fail over instead.
 MAX_RATE_WAIT = 20
+
+# Models that accept a JSON schema as ``response_format`` (constrained output).
+# Others get the plain prompt-only request.
+SCHEMA_MODEL_PREFIXES = ("openai/gpt-oss",)
+
+# JSON type for each field type validator.parse_schema_fields can return.
+# Every field also allows null: the prompt tells the model to use null when
+# the page has no value.
+_JSON_TYPES = {
+    "string": "string",
+    "int": "integer",
+    "float": "number",
+    "bool": "boolean",
+    "list": "array",
+}
+
+# Groq sometimes answers a schema request with a 400 "json_validate_failed"
+# and an empty generation, then accepts the identical request a moment later
+# (about 1 call in 4 on gpt-oss-120b). The schema is tried this many times in
+# all before the request is made without it.
+SCHEMA_ATTEMPTS = 2
+SCHEMA_RETRY_CODE = "json_validate_failed"
+
+# A schema's root must be an object, so a list of records is wrapped in one
+# and unwrapped again before it leaves Brain.
+LIST_KEY = "items"
 
 # Error codes meaning "this particular model can't be used" — worth failing over.
 MODEL_ERROR_CODES = {"model_not_found", "model_decommissioned", "model_not_active"}
@@ -78,8 +109,15 @@ class Brain:
         schema_description: str,
         previous_error: str | None = None,
         part: tuple[int, int] | None = None,
+        fields: dict[str, str] | None = None,
+        expect_list: bool = True,
     ) -> str:
         """Call the LLM to extract structured data from *cleaned_text*.
+
+        *fields* is ``{name: type}`` from the validator. When given, models that
+        support it are held to a JSON schema built from it, so the reply is
+        valid JSON of the right shape; the returned text is the bare list (or
+        record) either way.
 
         Fails over to the next model on rate limits, oversized requests,
         server/network errors or an unavailable model. Errors that would hit
@@ -127,6 +165,7 @@ class Brain:
         last_error = None
         self.truncated = False
         self.model_used = None
+        schema = build_response_schema(fields, expect_list) if fields else None
 
         # Iterate through model pool with automatic failover
         for model_name in self._models:
@@ -134,7 +173,7 @@ class Brain:
 
             for retry_smaller in (True, False):
                 try:
-                    content = await self._request(model_name, user_prompt, token_budget)
+                    content = await self._request(model_name, user_prompt, token_budget, schema)
                 except groq.APIError as e:
                     if not _should_failover(e):
                         # The same error would hit every model (bad key, bad request),
@@ -169,19 +208,41 @@ class Brain:
 
         raise last_error or RuntimeError("All models in the extraction pool exhausted.")
 
-    async def _request(self, model_name: str, user_prompt: str, token_budget: int) -> str:
-        """One completion call; returns the reply text and sets :attr:`truncated`."""
+    async def _request(
+        self, model_name: str, user_prompt: str, token_budget: int, schema: dict | None = None
+    ) -> str:
+        """One completion call; returns the reply text and sets :attr:`truncated`.
+
+        With a *schema* and a model that supports it, the reply is held to that
+        schema. A refusal Groq usually lifts on the next try (``json_validate_failed``)
+        is retried with the schema; after :data:`SCHEMA_ATTEMPTS` tries, or on any other
+        refusal, the call is made again without it, so a schema problem never costs
+        the run.
+        """
         logger.info("Attempting extraction with model %s (budget=%d tokens)...", model_name, token_budget)
-        response = await self._client.chat.completions.create(
-            model=model_name,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_prompt},
-            ],
-            temperature=0.3,
-            max_tokens=token_budget,
-            **_model_options(model_name),
-        )
+        options = _model_options(model_name)
+        use_schema = schema is not None and model_name.startswith(SCHEMA_MODEL_PREFIXES)
+        if use_schema:
+            options["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "extraction", "schema": schema},
+            }
+        attempts = SCHEMA_ATTEMPTS if use_schema else 1
+        for attempt in range(1, attempts + 1):
+            try:
+                response = await self._create(model_name, user_prompt, token_budget, options)
+                break
+            except groq.BadRequestError as e:
+                if not use_schema or _error_code(e) in MODEL_ERROR_CODES:
+                    raise
+                if attempt < attempts and _error_code(e) == SCHEMA_RETRY_CODE:
+                    logger.warning("%s: schema output refused (attempt %d of %d); trying it again.", model_name, attempt, attempts)
+                    continue
+                logger.warning("%s: schema output refused (%s); retrying without it.", model_name, e)
+                use_schema = False
+                options.pop("response_format")
+                response = await self._create(model_name, user_prompt, token_budget, options)
+                break
         choice = response.choices[0]
         content = (choice.message.content or "").strip()
         usage = getattr(response, "usage", None)
@@ -194,7 +255,19 @@ class Brain:
                 getattr(choice, "finish_reason", None),
             )
         self.truncated = bool(content) and getattr(choice, "finish_reason", None) == "length"
-        return content
+        return _unwrap_list(content) if use_schema and schema_is_list(schema) else content
+
+    async def _create(self, model_name: str, user_prompt: str, token_budget: int, options: dict):
+        return await self._client.chat.completions.create(
+            model=model_name,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.3,
+            max_tokens=token_budget,
+            **options,
+        )
 
     @property
     def preferred_model(self) -> str:
@@ -216,6 +289,48 @@ def _token_budget(model_name: str, prompt_chars: int) -> int:
     prompt_tokens = int(prompt_chars / CHARS_PER_TOKEN)
     room = TPM_LIMIT - prompt_tokens - 200  # margin for message overhead
     return max(MIN_TOKEN_BUDGET, min(GPT_OSS_TOKEN_BUDGET, room))
+
+
+def build_response_schema(fields: dict[str, str], expect_list: bool = True) -> dict:
+    """JSON schema for records with *fields* (``{name: type}``), a list of them by default."""
+    record = {
+        "type": "object",
+        "properties": {name: {"type": [_JSON_TYPES.get(kind, "string"), "null"]} for name, kind in fields.items()},
+        "required": list(fields),
+        # The parser only knows fields written as "name (type)"; others the
+        # user asked for (e.g. "in_stock (yes/no)") must still be allowed.
+        "additionalProperties": True,
+    }
+    if not expect_list:
+        return record
+    return {
+        "type": "object",
+        "properties": {LIST_KEY: {"type": "array", "items": record}},
+        "required": [LIST_KEY],
+        "additionalProperties": False,
+    }
+
+
+def schema_is_list(schema: dict) -> bool:
+    return LIST_KEY in schema.get("properties", {})
+
+
+_LIST_PREFIX_RE = re.compile(r'^\s*\{\s*"%s"\s*:\s*' % LIST_KEY)
+
+
+def _unwrap_list(content: str) -> str:
+    """Turn ``{"items": [...]}`` into ``[...]``.
+
+    A reply cut off by the token limit isn't valid JSON, so only the wrapper's
+    opening is removed; the validator's repair then keeps the complete items.
+    """
+    try:
+        value = json.loads(content)
+    except json.JSONDecodeError:
+        return _LIST_PREFIX_RE.sub("", content, count=1)
+    if isinstance(value, dict) and isinstance(value.get(LIST_KEY), list):
+        return json.dumps(value[LIST_KEY], ensure_ascii=False, separators=(",", ":"))
+    return content
 
 
 def _model_options(model_name: str) -> dict:

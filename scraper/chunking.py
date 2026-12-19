@@ -10,6 +10,7 @@ text per request is the practical limit. Longer pages are read in parts that
 overlap, so an item cut in two at a part boundary is whole in one of them.
 """
 
+import re
 from typing import Any
 
 #: Page text per request (~3,500 prompt tokens, leaving room for the output).
@@ -109,6 +110,26 @@ def merge_items(items: list[Any], new_items: list[Any]) -> list[Any]:
 REST_MIN_HITS = 3
 
 
+_MARKDOWN_PREFIX_RE = re.compile(r"^\s*(?:#{1,6}\s+|[-*]\s+|\d+\.\s+)")
+_MARKDOWN_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+
+
+def _line_values(line: str) -> list[str]:
+    """What a line of page text can be compared with, in plain or markdown form.
+
+    The line as written, plus its values with markdown list/heading markers and
+    link syntax removed and a table row split into cells. The line itself is
+    always included, so plain-text pages behave as before.
+    """
+    values = {_normalise(line)}
+    bare = _MARKDOWN_LINK_RE.sub(r"\1", _MARKDOWN_PREFIX_RE.sub("", line))
+    values.add(_normalise(bare))
+    if bare.lstrip().startswith("|"):
+        values.update(_normalise(cell) for cell in re.split(r"(?<!\\)\|", bare.strip().strip("|")))
+    values.discard("")
+    return list(values)
+
+
 def _key_value(item: Any) -> str | None:
     """The item's longest text value (usually its title), for finding it in the page text."""
     if not isinstance(item, dict):
@@ -148,7 +169,7 @@ def rest_after(text: str, items: list[Any]) -> str | None:
     shared = {v for v, n in counts.items() if n >= 2 and len(v) >= 2}
     wanted = shared | ({_key_value(item) for item in items} - {None})
     after = text[starts[-1] + span:]
-    hits = sum(1 for line in after.splitlines() if _normalise(line) in wanted)
+    hits = sum(1 for line in after.splitlines() if wanted.intersection(_line_values(line)))
     if hits < REST_MIN_HITS:
         return None
     line_start = text.rfind("\n", 0, starts[-1]) + 1

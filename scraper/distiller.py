@@ -43,6 +43,16 @@ ACTION_HREF_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Page structure kept in markdown output. Emphasis (**bold**, _italic_) is left
+# out on purpose: it costs tokens, rarely carries data, and splits values.
+HEADING_LEVELS = {"h1": 1, "h2": 2, "h3": 3, "h4": 4, "h5": 5, "h6": 6}
+BLOCK_TAGS = frozenset({
+    "html", "head", "body", "title", "address", "article", "aside", "blockquote", "caption", "dd",
+    "details", "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form",
+    "header", "hr", "main", "menu", "nav", "section", "summary", "tbody", "thead", "tfoot", "tr",
+    "td", "th", "table", "ul", "ol", "li", "p", "pre", "br",
+} | set(HEADING_LEVELS))
+
 LINK_HEADER = "Page URL: {url} (links shown as /path are on this site; give full URLs in the output)\n\n"
 
 # <header> tags inside these are content (e.g. an article's title), not chrome.
@@ -75,8 +85,9 @@ class Distiller:
         base_url: str | None = None,
         keep_links: bool = False,
         keep_image_urls: bool = False,
+        markdown: bool = False,
     ) -> str:
-        """Parse *raw_html* and return sanitised plain text.
+        """Parse *raw_html* and return sanitised plain text (or markdown, see below).
 
         Processing steps:
 
@@ -99,11 +110,18 @@ class Distiller:
            ``'... [TRUNCATED]'`` and setting :attr:`truncated` when the limit
            is exceeded.
 
+        With *markdown*, step 5 keeps the page's structure instead of one line
+        per text node: headings (``# Title``), list items (``- item``, nested
+        by indent), data tables (``| a | b |`` rows, only for tables with
+        header cells; layout tables are flattened to lines), and inline text
+        joined into one line per paragraph. Links become ``[text](url)``.
+
         Args:
             raw_html: The full HTML source of a web page.
             base_url: The page's URL, used to make relative links absolute.
             keep_links: Include link targets. See :func:`wanted_attributes`.
             keep_image_urls: Include image ``src`` URLs.
+            markdown: Keep headings, lists and tables as markdown.
 
         Returns:
             Clean, human-readable text suitable for LLM consumption.
@@ -129,10 +147,10 @@ class Distiller:
         _inline_labels(soup)
         _inline_data_classes(soup)
         if keep_links:
-            _inline_links(soup, base_url)
+            _inline_links(soup, base_url, markdown=markdown)
 
-        # Extract plain text
-        text: str = soup.get_text(separator="\n", strip=True)
+        # Extract text
+        text: str = _to_markdown(soup) if markdown else soup.get_text(separator="\n", strip=True)
 
         # Collapse multiple consecutive blank lines into one
         text = re.sub(r"\n{3,}", "\n\n", text)
@@ -186,8 +204,8 @@ def _inline_data_classes(soup: BeautifulSoup) -> None:
             tag.append(NavigableString(f"[{' '.join(tag.get('class', []))}]"))
 
 
-def _inline_links(soup: BeautifulSoup, base_url: str | None) -> None:
-    """Replace each link with ``text <url>`` on one line.
+def _inline_links(soup: BeautifulSoup, base_url: str | None, markdown: bool = False) -> None:
+    """Replace each link with ``text <url>`` (``[text](url)`` for markdown) on one line.
 
     To keep the text short: links without text or that perform an action
     (vote, hide, log in) get no URL, a URL already shown isn't repeated, and
@@ -205,10 +223,106 @@ def _inline_links(soup: BeautifulSoup, base_url: str | None) -> None:
             continue
         seen.add(url)
         shown = url[len(origin):] if origin and url.startswith(origin + "/") else url
-        a.replace_with(NavigableString(f"{text} <{shown}>"))
+        a.replace_with(NavigableString(f"[{text}]({shown})" if markdown else f"{text} <{shown}>"))
 
 
 def _origin(url: str | None) -> str:
     """``https://host[:port]`` of *url*, or ``""``."""
     parts = urlsplit(url or "")
     return f"{parts.scheme}://{parts.netloc}" if parts.scheme and parts.netloc else ""
+
+
+_SPACE_RE = re.compile(r"[ \t\r\n\xa0]+")
+
+
+def _is_data_table(table: Tag) -> bool:
+    """A table of records (it has header cells) rather than page layout.
+
+    Hacker News and many older sites lay the whole page out in tables with no
+    header cells; as markdown tables those would be rows of empty pipes.
+    """
+    if table.find("table"):
+        return False
+    return table.find(["th", "thead"]) is not None
+
+
+def _table_lines(table: Tag) -> list[str]:
+    """``| a | b |`` rows, with a ``|---|---|`` rule after a header row."""
+    lines: list[str] = []
+    for row in table.find_all("tr"):
+        cells = row.find_all(["th", "td"], recursive=False)
+        if not cells:
+            continue
+        texts = [_SPACE_RE.sub(" ", c.get_text(" ", strip=True)).replace("|", "\\|") for c in cells]
+        lines.append("| " + " | ".join(texts) + " |")
+        if not any(lines[:-1]) and all(c.name == "th" for c in cells):
+            lines.append("|" + "---|" * len(cells))
+    return lines
+
+
+def _to_markdown(soup: BeautifulSoup) -> str:
+    """Render *soup* as lines of markdown-lite text (see :meth:`Distiller.distill`)."""
+    out: list[str] = []
+    buffer: list[str] = []
+    #: [prefix for the next line, prefix for the lines after it]
+    prefix = ["", ""]
+
+    def flush(first: str | None = None) -> None:
+        text = _SPACE_RE.sub(" ", "".join(buffer)).strip()
+        buffer.clear()
+        if text:
+            out.append((first if first is not None else prefix[0]) + text)
+            prefix[0] = prefix[1]
+
+    def walk(node, depth: int, counters: list[int]) -> None:
+        if isinstance(node, Comment):
+            return
+        if isinstance(node, NavigableString):
+            buffer.append(str(node))
+            return
+        if not isinstance(node, Tag):
+            return
+        name = node.name
+
+        if name in HEADING_LEVELS:
+            flush()
+            for child in node.children:
+                walk(child, depth, counters)
+            flush("#" * HEADING_LEVELS[name] + " ")
+        elif name == "table" and _is_data_table(node):
+            flush()
+            out.extend(_table_lines(node))
+        elif name == "pre":
+            flush()
+            out.extend(line.rstrip() for line in node.get_text().splitlines() if line.strip())
+        elif name in ("ul", "ol"):
+            flush()
+            counters.append(0)
+            for child in node.children:
+                walk(child, depth + 1, counters)
+            flush()
+            counters.pop()
+        elif name == "li":
+            flush()
+            counters[-1] += 1 if counters else 0
+            indent = "  " * max(depth - 1, 0)
+            ordered = node.parent is not None and node.parent.name == "ol"
+            marker = f"{counters[-1] if counters else 1}. " if ordered else "- "
+            saved = list(prefix)
+            prefix[0], prefix[1] = indent + marker, indent + "  "
+            for child in node.children:
+                walk(child, depth, counters)
+            flush()
+            prefix[0], prefix[1] = saved
+        elif name in BLOCK_TAGS:
+            flush()
+            for child in node.children:
+                walk(child, depth, counters)
+            flush()
+        else:  # inline: a, span, b, em, ...
+            for child in node.children:
+                walk(child, depth, counters)
+
+    walk(soup, 0, [])
+    flush()
+    return "\n".join(out)

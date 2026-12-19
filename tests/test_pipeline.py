@@ -62,6 +62,14 @@ def test_emits_each_step_in_order():
     assert p.step == "done"
 
 
+def test_a_reply_of_records_with_nothing_in_them_is_asked_again():
+    result, events, _ = run(['[{"name": null}, {"name": ""}]', '[{"name": "Item one"}]'])
+
+    assert result["data"] == [{"name": "Item one"}]
+    retries = [e for e in events if e["type"] == "retry"]
+    assert len(retries) == 1 and "empty" in retries[0]["error"].lower()
+
+
 def test_emits_retry_with_reason_then_succeeds():
     result, events, _ = run(["not json", '[{"name": "Item one"}]'])
 
@@ -477,3 +485,475 @@ def test_load_more_presses_are_passed_on_and_reported(monkeypatch):
 
     assert seen["load_more"] == 4
     assert {"type": "loaded_more", "page": 1, "presses": 2} in events
+
+
+# ── robots.txt and the extraction cache ──────────────────────────────────────
+
+from scraper.robots import RobotsDisallowed  # noqa: E402
+
+
+class Blocking:
+    def __init__(self, blocked_after=0):
+        self.calls = 0
+        self.blocked_after = blocked_after
+
+    async def check(self, url):
+        self.calls += 1
+        if self.calls > self.blocked_after:
+            raise RobotsDisallowed("robots.txt on example.com asks bots not to read /. Markpull stopped.")
+
+
+def test_robots_block_on_the_first_page_stops_the_run_before_any_fetch():
+    p = ScraperPipeline(api_key="test-key")
+    p._robots = Blocking()
+    p._brain = FakeBrain([])
+    events = []
+
+    with pytest.raises(RobotsDisallowed, match="Markpull stopped"):
+        asyncio.run(p.run("https://example.com", "name (string)", on_event=events.append))
+    assert not [e for e in events if e.get("step") == "fetch"]
+
+
+def test_robots_block_on_a_later_page_keeps_earlier_results_and_warns(monkeypatch):
+    pages = {
+        "https://example.com/1": '<main><a rel="next" href="/2">Next</a><p>Item one</p></main>',
+        "https://example.com/2": "<main><p>Item two</p></main>",
+    }
+
+    class Pages(FakeNavigator):
+        async def fetch(self, url, **_):
+            return pages[url]
+
+    monkeypatch.setattr(pipeline_module, "Navigator", Pages)
+    p = ScraperPipeline(api_key="test-key")
+    p._robots = Blocking(blocked_after=1)
+    p._brain = FakeBrain(['[{"name": "Item one"}]'])
+
+    result = asyncio.run(p.run("https://example.com/1", "name (string)", max_pages=2))
+
+    assert result["items_count"] == 1
+    assert any("Stopped after page 1" in w and "Markpull stopped" in w for w in result["warnings"])
+
+
+def test_robots_check_can_be_turned_off():
+    p = ScraperPipeline(api_key="test-key", respect_robots=False)
+
+    assert p._robots is None
+
+
+def test_a_robots_warning_is_reported():
+    class Unreadable:
+        async def check(self, url):
+            return "Couldn't read robots.txt on example.com, so it wasn't checked."
+
+    p = ScraperPipeline(api_key="test-key")
+    p._robots = Unreadable()
+    p._brain = FakeBrain(['[{"name": "Item one"}]'])
+
+    result = asyncio.run(p.run("https://example.com", "name (string)"))
+
+    assert result["warnings"] == ["Couldn't read robots.txt on example.com, so it wasn't checked."]
+
+
+def test_same_text_and_fields_reuse_the_answer_instead_of_asking_again():
+    p = ScraperPipeline(api_key="test-key")
+    p._brain = FakeBrain(['[{"name": "Item one"}]'])
+    events = []
+    first = asyncio.run(p.run("https://example.com", "name (string)"))
+    # No replies are left: a second model call would raise IndexError.
+    second = asyncio.run(p.run("https://example.com", "name (string)", on_event=events.append))
+
+    assert second["data"] == first["data"] == [{"name": "Item one"}]
+    assert any(e["type"] == "cache_hit" for e in events)
+
+
+def test_a_different_schema_asks_again():
+    p = ScraperPipeline(api_key="test-key")
+    p._brain = FakeBrain(['[{"name": "Item one"}]', '[{"title": "Item one"}]'])
+
+    asyncio.run(p.run("https://example.com", "name (string)"))
+    second = asyncio.run(p.run("https://example.com", "title (string)"))
+
+    assert second["data"] == [{"title": "Item one"}]
+
+
+def test_a_reply_that_came_with_a_warning_is_not_cached():
+    p = ScraperPipeline(api_key="test-key")
+    p._brain = FakeBrain(['[{"name": "Item one"}, {"name": "Ite'])
+    first = asyncio.run(p.run("https://example.com", "name (string)"))
+    assert first["warnings"]
+
+    p._brain = FakeBrain(['[{"name": "Item one"}, {"name": "Item two"}]'])
+    second = asyncio.run(p.run("https://example.com", "name (string)"))
+
+    assert second["items_count"] == 2 and not second["warnings"]
+
+
+def test_cache_can_be_turned_off():
+    p = ScraperPipeline(api_key="test-key", use_cache=False)
+    p._brain = FakeBrain(['[{"name": "Item one"}]', '[{"name": "Item one"}]'])
+
+    asyncio.run(p.run("https://example.com", "name (string)"))
+    asyncio.run(p.run("https://example.com", "name (string)"))
+
+    assert p._cache is None and p._brain.replies == []
+
+
+def test_a_broken_cache_does_not_break_the_run():
+    class Broken:
+        def get(self, key):
+            raise OSError("disk full")
+
+        def set(self, key, value):
+            raise OSError("disk full")
+
+    p = ScraperPipeline(api_key="test-key")
+    p._cache = Broken()
+    p._brain = FakeBrain(['[{"name": "Item one"}]'])
+
+    assert asyncio.run(p.run("https://example.com", "name (string)"))["items_count"] == 1
+
+
+def test_a_page_read_again_for_being_short_does_not_get_the_cached_answer_back(monkeypatch):
+    # Run 1 caches a 3-item read of page 2 (both reads found 3). In run 2 the
+    # first read of page 2 is the cached 3; the re-read must still ask the model.
+    run_pages(monkeypatch, TWO_PAGES, [names("a", 20), names("b", 3), names("b", 3)], max_pages=2)
+    result, _ = run_pages(monkeypatch, TWO_PAGES, [names("c", 18)], max_pages=2)
+
+    assert result["items_count"] == 38
+
+
+def test_the_chosen_browser_reaches_the_navigator(monkeypatch):
+    seen = {}
+
+    class Recording(FakeNavigator):
+        def __init__(self, **kw):
+            seen.update(kw)
+
+    monkeypatch.setattr(pipeline_module, "Navigator", Recording)
+    p = ScraperPipeline(api_key="test-key")
+    p._brain = FakeBrain(['[{"name": "Item one"}]'])
+
+    asyncio.run(p.run("https://example.com", "name (string)", browser="camoufox"))
+
+    assert seen == {"headless": True, "browser": "camoufox"}
+
+
+def test_markdown_page_format_reaches_the_model_as_markdown(monkeypatch):
+    class Page(FakeNavigator):
+        async def fetch(self, url, **_):
+            return "<main><h1>Books</h1><ul><li>One</li><li>Two</li></ul></main>"
+
+    seen = []
+
+    class Recording(FakeBrain):
+        async def extract(self, **kw):
+            seen.append(kw["cleaned_text"])
+            return '[{"name": "One"}]'
+
+    monkeypatch.setattr(pipeline_module, "Navigator", Page)
+    p = ScraperPipeline(api_key="test-key", page_format="markdown")
+    p._brain = Recording([])
+
+    asyncio.run(p.run("https://example.com", "name (string)"))
+
+    assert seen == ["# Books\n- One\n- Two"]
+
+
+def test_unknown_page_format_is_rejected():
+    with pytest.raises(ValueError, match="Unknown page_format 'xml'"):
+        ScraperPipeline(api_key="test-key", page_format="xml")
+
+
+# ── learned selectors ────────────────────────────────────────────────────────
+
+FIELDS = "name (string), n (integer)"
+
+
+def jobs_page(names, next_href=None, cls="job"):
+    cards = "".join(f'<article class="{cls}"><h2>{name}</h2><span class="n">{i + 1}</span></article>'
+                    for i, name in enumerate(names))
+    nav = f'<li class="next"><a href="{next_href}">next</a></li>' if next_href else ""
+    return f"<main>{cards}<ul>{nav}</ul></main>"
+
+
+def records(names):
+    return [{"name": name, "n": i + 1} for i, name in enumerate(names)]
+
+
+def run_learning(monkeypatch, pages, replies, max_pages=3, learn=True):
+    PagedNavigator.pages = pages
+    monkeypatch.setattr(pipeline_module, "Navigator", PagedNavigator)
+    p = ScraperPipeline(api_key="test-key", learn_selectors=learn)
+    p._brain = FakeBrain(replies)
+    events = []
+    result = asyncio.run(p.run("https://site.test/1", FIELDS, on_event=events.append, max_pages=max_pages))
+    return result, events, p
+
+
+A, B, C = ["Ann", "Bob", "Cy", "Di"], ["Eve", "Flo", "Gus", "Hal"], ["Ivy", "Jon", "Kai", "Lee"]
+JOBS = {
+    "https://site.test/1": jobs_page(A, "/2"),
+    "https://site.test/2": jobs_page(B, "3"),
+    "https://site.test/3": jobs_page(C),
+}
+
+
+def test_later_pages_are_read_without_the_model_once_selectors_are_learned(monkeypatch):
+    brain_replies = [json.dumps(records(A))]  # a second model call would run out of replies and fail
+    result, events, p = run_learning(monkeypatch, JOBS, brain_replies)
+
+    assert result["data"] == records(A) + records(B) + records(C)
+    assert result["selector_pages"] == [2, 3]
+    assert [e["page"] for e in events if e["type"] == "selectors_used"] == [2, 3]
+    assert result["warnings"] == []
+
+
+def test_selectors_are_not_learned_unless_asked_for(monkeypatch):
+    replies = [json.dumps(records(x)) for x in (A, B, C)]
+    result, events, _ = run_learning(monkeypatch, JOBS, replies, learn=False)
+
+    assert result["selector_pages"] == []
+    assert result["items_count"] == 12
+
+
+def test_a_page_that_does_not_fit_goes_back_to_the_model_and_selectors_are_relearned(monkeypatch):
+    site = dict(JOBS)
+    site["https://site.test/2"] = jobs_page(B, "3", cls="redesigned")
+    site["https://site.test/3"] = jobs_page(C, cls="redesigned")  # the redesign continues
+    replies = [json.dumps(records(A)), json.dumps(records(B))]  # page 3 must not need the model
+    result, events, _ = run_learning(monkeypatch, site, replies)
+
+    assert result["data"] == records(A) + records(B) + records(C)
+    assert result["selector_pages"] == [3]  # relearned from the model's answer on page 2
+    rejected = [e for e in events if e["type"] == "selectors_rejected"]
+    assert [e["page"] for e in rejected] == [2]
+
+
+INVENTED = json.dumps([{"name": f"made up {i}", "n": i} for i in range(4)])
+
+
+def test_an_unusual_page_that_cannot_be_learned_from_does_not_cost_the_old_selectors(monkeypatch):
+    site = dict(JOBS)
+    site["https://site.test/2"] = jobs_page(B, "3", cls="redesigned")  # one odd page
+    site["https://site.test/3"] = jobs_page(C)  # then the usual layout again
+    result, events, _ = run_learning(monkeypatch, site, [json.dumps(records(A)), INVENTED])
+
+    assert result["selector_pages"] == [3]
+    assert [e["page"] for e in events if e["type"] == "selectors_rejected"] == [2]
+
+
+def test_selectors_that_keep_failing_are_dropped(monkeypatch):
+    site = {"https://site.test/1": jobs_page(A, "/2")}
+    for n in (2, 3, 4):
+        site[f"https://site.test/{n}"] = jobs_page(B, f"/{n + 1}", cls="redesigned")
+    site["https://site.test/5"] = jobs_page(C)  # the old layout is back, but the old selectors are gone
+    replies = [json.dumps(records(A)), INVENTED, INVENTED, INVENTED, json.dumps(records(C))]
+    result, _, _ = run_learning(monkeypatch, site, replies, max_pages=5)
+
+    assert result["selector_pages"] == []
+    assert result["items_count"] == 20  # page 5 went to the model: the old selectors were gone
+
+
+def test_a_layout_change_that_was_a_one_off_goes_back_to_the_earlier_selectors(monkeypatch):
+    site = dict(JOBS)
+    site["https://site.test/2"] = jobs_page(B, "3", cls="redesigned")  # relearned from the model's answer
+    site["https://site.test/3"] = jobs_page(C)  # and back to the original layout
+    result, events, _ = run_learning(monkeypatch, site, [json.dumps(records(A)), json.dumps(records(B))])
+
+    assert result["selector_pages"] == [3]
+    assert [e["page"] for e in events if e["type"] == "selectors_rolled_back"] == [3]
+    assert result["data"] == records(A) + records(B) + records(C)
+
+
+D = ["Max", "Ned", "Oz", "Pia"]
+
+
+def decoy_page(names, next_href=None):
+    """Same blocks and fields, but a decoy element now comes first with the class the selector uses."""
+    cards = "".join(
+        f'<article class="job"><h2>{name}</h2><span class="n">99</span><span class="n real">{i + 1}</span></article>'
+        for i, name in enumerate(names)
+    )
+    nav = f'<li class="next"><a href="{next_href}">next</a></li>' if next_href else ""
+    return f"<main>{cards}<ul>{nav}</ul></main>"
+
+
+def test_every_so_often_the_model_checks_the_selectors_and_a_good_wrapper_stays(monkeypatch):
+    monkeypatch.setattr(pipeline_module, "SPOT_CHECK_EVERY", 2)
+    site = dict(JOBS)
+    site["https://site.test/3"] = jobs_page(C, "/4")
+    site["https://site.test/4"] = jobs_page(D)
+    replies = [json.dumps(records(A)), json.dumps(records(C))]  # the model reads pages 1 and 3
+    result, events, _ = run_learning(monkeypatch, site, replies, max_pages=4)
+
+    assert result["selector_pages"] == [2, 4]
+    assert result["data"] == records(A) + records(B) + records(C) + records(D)
+    assert [e["page"] for e in events if e["type"] == "selectors_check"] == [3]
+    checked = [e for e in events if e["type"] == "selectors_checked"]
+    assert len(checked) == 1 and checked[0]["agreement"] == 1.0
+
+
+def test_a_spot_check_catches_selectors_that_pass_every_test_but_read_the_wrong_thing(monkeypatch):
+    monkeypatch.setattr(pipeline_module, "SPOT_CHECK_EVERY", 2)
+    site = {
+        "https://site.test/1": jobs_page(A, "/2"),
+        "https://site.test/2": jobs_page(B, "/3"),
+        "https://site.test/3": decoy_page(C, "/4"),
+        "https://site.test/4": decoy_page(D),
+    }
+    replies = [json.dumps(records(A)), json.dumps(records(C))]
+    result, events, _ = run_learning(monkeypatch, site, replies, max_pages=4)
+
+    drift = [e for e in events if e["type"] == "selectors_drift"]
+    assert [e["page"] for e in drift] == [3] and drift[0]["agreement"] < 0.9
+    assert result["data"] == records(A) + records(B) + records(C) + records(D)  # no wrong value got through
+    assert result["selector_pages"] == [2, 4]  # page 4 read by the selectors learned again from page 3
+
+
+def test_nothing_is_learned_from_values_that_are_not_on_the_page(monkeypatch):
+    invented = [{"name": f"made up {i}", "n": i} for i in range(4)]
+    replies = [json.dumps(invented), json.dumps(records(B))]  # page 2 is clean and teaches page 3
+    result, _, _ = run_learning(monkeypatch, JOBS, replies)
+
+    assert result["items_count"] == 12
+    assert 2 not in result["selector_pages"]  # page 1 taught nothing; page 2 (clean) did
+
+
+def test_nothing_is_learned_from_an_answer_that_came_with_a_warning(monkeypatch):
+    site = dict(JOBS)
+    site["https://site.test/1"] = jobs_page(A, "/2").replace("<main>", "<main><p>" + "filler " * 100 + "</p>")
+    replies = [json.dumps(records(A)), json.dumps(records(B))]
+    PagedNavigator.pages = site
+    monkeypatch.setattr(pipeline_module, "Navigator", PagedNavigator)
+    p = ScraperPipeline(api_key="test-key", learn_selectors=True, max_chars=200)
+    p._brain = FakeBrain(replies)
+    result = asyncio.run(p.run("https://site.test/1", FIELDS, max_pages=3))
+
+    assert any("cut off" in w for w in result["warnings"])  # page 1 was cut short
+    assert result["selector_pages"] == [3]  # learned from page 2, not from the warned page 1
+
+
+# ── read modes ───────────────────────────────────────────────────────────────
+
+
+def run_mode(monkeypatch, mode, pages=JOBS, replies=(), max_pages=3, expect_list=True):
+    PagedNavigator.pages = pages
+    monkeypatch.setattr(pipeline_module, "Navigator", PagedNavigator)
+    p = ScraperPipeline(api_key="test-key", read_mode=mode)
+    p._brain = FakeBrain(replies) if mode != "selectors" else None
+    events = []
+    result = asyncio.run(p.run("https://site.test/1", FIELDS, expect_list=expect_list, on_event=events.append, max_pages=max_pages))
+    return result, events
+
+
+def learn_first(monkeypatch, pages=JOBS):
+    """A hybrid run that saves selectors for the site."""
+    return run_mode(monkeypatch, "hybrid", pages, [json.dumps(records(A))], max_pages=1)
+
+
+def test_the_old_learn_selectors_flag_means_hybrid_and_modes_are_checked():
+    assert ScraperPipeline(api_key="k", learn_selectors=True)._mode == "hybrid"
+    assert ScraperPipeline(api_key="k")._mode == "model"
+    assert ScraperPipeline(api_key="k", read_mode="hybrid", learn_selectors=False)._mode == "hybrid"
+    with pytest.raises(ValueError, match="read_mode"):
+        ScraperPipeline(api_key="k", read_mode="offline")
+
+
+def test_saved_selectors_read_every_page_with_no_model_and_no_api_key(monkeypatch):
+    learn_first(monkeypatch)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    PagedNavigator.pages = JOBS
+    monkeypatch.setattr(pipeline_module, "Navigator", PagedNavigator)
+    p = ScraperPipeline(read_mode="selectors")  # no api_key at all
+    assert p._brain is None
+    result = asyncio.run(p.run("https://site.test/1", FIELDS, max_pages=3))
+
+    assert result["data"] == records(A) + records(B) + records(C)
+    assert result["selector_pages"] == [1, 2, 3]
+    assert result["read_mode"] == "selectors" and result["warnings"] == []
+
+
+def test_selectors_only_never_asks_the_model_to_check_them(monkeypatch):
+    learn_first(monkeypatch)
+    monkeypatch.setattr(pipeline_module, "SPOT_CHECK_EVERY", 1)  # hybrid would check every page
+    result, events = run_mode(monkeypatch, "selectors")
+
+    assert result["selector_pages"] == [1, 2, 3]
+    assert not [e for e in events if e["type"] == "selectors_check"]
+
+
+def test_selectors_only_says_what_to_do_when_nothing_is_saved(monkeypatch):
+    with pytest.raises(RuntimeError, match="no saved selectors.*Hybrid"):
+        run_mode(monkeypatch, "selectors")
+
+
+def test_selectors_only_does_not_use_selectors_saved_for_other_fields(monkeypatch):
+    learn_first(monkeypatch)
+    PagedNavigator.pages = JOBS
+    monkeypatch.setattr(pipeline_module, "Navigator", PagedNavigator)
+    p = ScraperPipeline(read_mode="selectors")
+    with pytest.raises(RuntimeError, match="no saved selectors"):
+        asyncio.run(p.run("https://site.test/1", "name (string)", max_pages=1))
+
+
+def test_selectors_only_stops_on_a_first_page_that_does_not_fit(monkeypatch):
+    learn_first(monkeypatch)
+    site = {"https://site.test/1": jobs_page(A, cls="redesigned")}
+    with pytest.raises(RuntimeError, match="don't fit this page.*Hybrid"):
+        run_mode(monkeypatch, "selectors", site)
+
+
+def test_selectors_only_keeps_earlier_pages_when_a_later_one_does_not_fit(monkeypatch):
+    learn_first(monkeypatch)
+    site = dict(JOBS)
+    site["https://site.test/2"] = jobs_page(B, "3", cls="redesigned")
+    result, _ = run_mode(monkeypatch, "selectors", site)
+
+    assert result["data"] == records(A)
+    assert result["selector_pages"] == [1]
+    assert any("Stopped after page 1" in w and "don't fit" in w for w in result["warnings"])
+
+
+def test_selectors_only_reads_lists_only(monkeypatch):
+    with pytest.raises(ValueError, match="lists"):
+        run_mode(monkeypatch, "selectors", expect_list=False)
+
+
+def test_hybrid_mode_behaves_like_learn_selectors(monkeypatch):
+    result, _ = run_mode(monkeypatch, "hybrid", JOBS, [json.dumps(records(A))])
+    assert result["selector_pages"] == [2, 3] and result["read_mode"] == "hybrid"
+
+
+def test_model_mode_never_reads_with_selectors(monkeypatch):
+    run_mode(monkeypatch, "hybrid", JOBS, [json.dumps(records(A))])  # selectors are saved now
+    replies = [json.dumps(records(x)) for x in (A, B, C)]
+    result, _ = run_mode(monkeypatch, "model", JOBS, replies)
+
+    assert result["selector_pages"] == [] and result["read_mode"] == "model"
+
+
+def test_the_reason_selectors_were_not_saved_is_reported(monkeypatch):
+    invented = json.dumps([{"name": f"made up {i}", "n": i} for i in range(4)])
+    result, events = run_mode(monkeypatch, "hybrid", JOBS, [invented], max_pages=1)
+
+    assert result["selector_pages"] == []
+    assert "no repeated block" in result["selector_notice"]
+    assert [e["reason"] for e in events if e["type"] == "selectors_not_saved"] == [result["selector_notice"]]
+
+
+def test_a_yes_no_field_is_the_reason_given_when_selectors_cannot_be_saved(monkeypatch):
+    PagedNavigator.pages = JOBS
+    monkeypatch.setattr(pipeline_module, "Navigator", PagedNavigator)
+    p = ScraperPipeline(api_key="k", read_mode="hybrid")
+    p._brain = FakeBrain([json.dumps([dict(r, ok=True) for r in records(A)])])
+    result = asyncio.run(p.run("https://site.test/1", FIELDS + ", ok (boolean)", max_pages=1))
+
+    assert "yes/no" in result["selector_notice"]
+
+
+def test_there_is_no_notice_when_selectors_were_saved_or_not_asked_for(monkeypatch):
+    saved, _ = run_mode(monkeypatch, "hybrid", JOBS, [json.dumps(records(A))], max_pages=1)
+    assert saved["selector_notice"] is None
+    model, _ = run_mode(monkeypatch, "model", JOBS, [json.dumps(records(A))], max_pages=1)
+    assert model["selector_notice"] is None

@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import time
+from typing import Literal
 from datetime import datetime
 
 if sys.platform == "win32":
@@ -33,6 +34,7 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv()
 
 from scraper.pipeline import ScraperPipeline  # noqa: E402
+from scraper.wrapper import WrapperStore  # noqa: E402
 
 import groq  # noqa: E402
 
@@ -146,6 +148,10 @@ class ScrapeRequest(BaseModel):
         default=True,
         description="If False, launches visible Chrome to bypass Akamai/Cloudflare WAFs (e.g. for Naukri).",
     )
+    browser: Literal["chromium", "camoufox"] = Field(
+        default="chromium",
+        description="'camoufox' uses a stealth Firefox for sites that block Chromium (optional install: see requirements-camoufox.txt).",
+    )
     screenshots: bool = Field(
         default=True,
         description="Stream a JPEG of each page's top as a 'screenshot' event (/scrape/stream only).",
@@ -172,6 +178,28 @@ class ScrapeRequest(BaseModel):
     )
 
 
+    page_format: Literal["text", "markdown"] = Field(
+        default="text",
+        description="How page text is given to the model: 'text' (one line per text node) or 'markdown' (keeps headings, lists and tables).",
+    )
+    use_cache: bool = Field(
+        default=True,
+        description="Reuse an earlier answer when the same page text and fields were read before.",
+    )
+    respect_robots: bool = Field(
+        default=True,
+        description="Check the site's robots.txt and stop if it asks bots not to read the page.",
+    )
+    read_mode: Literal["model", "hybrid", "selectors"] | None = Field(
+        default=None,
+        description="Who reads each page. 'model': the model reads every page. 'hybrid': the model reads the first page, learns CSS selectors from its answer and reads later pages with them (falling back to the model when a page doesn't fit). 'selectors': only selectors saved by an earlier hybrid run read the pages, with no model call; stops when none are saved or they don't fit. Defaults to 'hybrid' when learn_selectors is true, otherwise 'model'.",
+    )
+    learn_selectors: bool = Field(
+        default=False,
+        description="Same as read_mode 'hybrid'. Kept so older callers keep working; read_mode wins when both are given.",
+    )
+
+
 class ScrapeResponse(BaseModel):
     """Response body returned by the /scrape endpoint."""
 
@@ -185,6 +213,14 @@ class ScrapeResponse(BaseModel):
     warnings: list[str] = Field(
         default_factory=list,
         description="Reasons the data may be incomplete, e.g. page or model output was cut off.",
+    )
+    selector_notice: str | None = Field(
+        default=None,
+        description="Why no selectors were saved from the model's answer (hybrid mode), when they could not be.",
+    )
+    selector_pages: list[int] = Field(
+        default_factory=list,
+        description="Pages read with learned selectors instead of the model (hybrid and selectors modes).",
     )
 
 
@@ -208,6 +244,42 @@ async def health() -> dict:
         "status": "healthy",
         "timestamp": datetime.utcnow().isoformat(),
     }
+
+
+class SelectorStatusRequest(BaseModel):
+    """Which request to look up saved selectors for."""
+
+    url: str = Field(..., description="A page of the site.")
+    schema_description: str = Field(..., description="The fields exactly as sent with the scrape.")
+
+
+class SelectorStatus(BaseModel):
+    saved: bool = Field(..., description="Whether selectors are saved for this site and these fields.")
+    fields: list[str] = Field(default_factory=list, description="The fields the saved selectors read.")
+    learned_from: int = Field(default=0, description="How many records they were learned from.")
+    pages_read: int = Field(default=0, description="How many pages they have read so far.")
+    health: float | None = Field(default=None, description="Share of attempts that went well, 0 to 1.")
+
+
+@app.post("/selectors/status", response_model=SelectorStatus, summary="Are selectors saved for this site and these fields?")
+async def selector_status(request: SelectorStatusRequest) -> SelectorStatus:
+    """Used by the app to tell whether 'Saved selectors only' can run."""
+    store = None
+    try:
+        store = WrapperStore()
+        wrapper = await asyncio.to_thread(store.get, WrapperStore.key(request.url, request.schema_description))
+    except Exception as e:  # a broken store means "none saved", not an error
+        logger.warning("Selector status failed: %s", e)
+        wrapper = None
+    finally:
+        if store is not None:
+            store.close()
+    if wrapper is None:
+        return SelectorStatus(saved=False)
+    return SelectorStatus(
+        saved=True, fields=list(wrapper.fields), learned_from=wrapper.learned_n,
+        pages_read=wrapper.uses, health=round(wrapper.health, 3),
+    )
 
 
 @app.post(
@@ -321,6 +393,10 @@ def _build_pipeline(request: ScrapeRequest) -> ScraperPipeline:
         model=request.model or None,
         api_key=request.api_key or None,
         max_chars=request.max_chars,
+        use_cache=request.use_cache,
+        respect_robots=request.respect_robots,
+        page_format=request.page_format,
+        read_mode=request.read_mode or ("hybrid" if request.learn_selectors else "model"),
     )
 
 
@@ -334,6 +410,7 @@ async def _run_scrape(pipeline: ScraperPipeline, request: ScrapeRequest, start: 
         max_scrolls=request.max_scrolls,
         load_more=request.load_more,
         headless=request.headless,
+        browser=request.browser,
         on_event=on_event,
         max_pages=request.max_pages,
         screenshots=request.screenshots and on_event is not None,
@@ -346,4 +423,6 @@ async def _run_scrape(pipeline: ScraperPipeline, request: ScrapeRequest, start: 
         elapsed_seconds=round(time.time() - start, 2),
         pages_scraped=result.get("pages_scraped", 1),
         warnings=result["warnings"],
+        selector_pages=result.get("selector_pages", []),
+        selector_notice=result.get("selector_notice"),
     )

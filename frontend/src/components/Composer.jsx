@@ -64,7 +64,61 @@ function Toggle({ checked, onChange, label }) {
   );
 }
 
-export default function Composer({ url, setUrl, what, setWhat, fields, setFields, useFields, setUseFields, options, setOption, running, onRun, onStop, onSave = () => 'saved' }) {
+const READ_MODES = [
+  { id: 'model', label: 'Model', text: 'The model reads every page.' },
+  { id: 'hybrid', label: 'Hybrid', text: 'The model reads page 1 and saves selectors for this site; the next pages are read with them, without the model.' },
+  { id: 'selectors', label: 'Saved selectors only', text: 'No model at all: pages are read with selectors saved by an earlier Hybrid run, with the same fields.' },
+];
+
+function selectorNote(mode, status) {
+  if (mode === 'model') return null;
+  if (!status || status.state === 'idle') return null;
+  if (status.state === 'error') return { tone: 'warn', text: "Couldn't check for saved selectors. Is the backend running?" };
+  if (!status.info) return { tone: 'muted', text: 'Checking for saved selectors…' };
+  const { saved, fields, learned_from: learned, pages_read: read } = status.info;
+  if (saved) {
+    const what = `${fields.length} ${fields.length === 1 ? 'field' : 'fields'}, learned from ${learned} records, ${read} ${read === 1 ? 'page' : 'pages'} read so far`;
+    return { tone: 'ok', text: mode === 'selectors' ? `Saved for this site and request: ${what}.` : `Already saved for this site and request (${what}), so page 1 can be read without the model too.` };
+  }
+  return mode === 'selectors'
+    ? { tone: 'warn', text: 'Nothing saved for this site and request yet. Run Hybrid once, with the same fields, to save them.' }
+    : { tone: 'muted', text: 'Nothing saved yet for this site and request; this run saves them.' };
+}
+
+function ReadMode({ options, setOption, status }) {
+  const list = options.expectList;
+  const mode = list ? options.readMode || 'model' : 'model';
+  const current = READ_MODES.find((m) => m.id === mode);
+  const note = selectorNote(mode, status);
+  return (
+    <div className="sm:col-span-2 lg:col-span-3 bg-surface border border-line rounded-md px-3 py-2.5">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <span id="read-mode-label" className="text-[13px]">How pages are read</span>
+        <div role="radiogroup" aria-labelledby="read-mode-label" className="inline-flex border border-line2 rounded-md overflow-hidden">
+          {READ_MODES.map((m, i) => {
+            const off = !list && m.id !== 'model';
+            return (
+              <button key={m.id} type="button" role="radio" aria-checked={mode === m.id} disabled={off}
+                title={off ? 'Needs a list of records' : undefined}
+                onClick={() => setOption('readMode', m.id)}
+                className={`px-3 py-1 text-xs ${i ? 'border-l border-line2' : ''} ${mode === m.id ? 'bg-fg text-bg' : 'bg-surface text-muted hover:text-fg'} ${off ? 'opacity-40 cursor-not-allowed' : ''}`}>
+                {m.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      <p className="mt-1.5 text-xs text-muted max-w-3xl">{current.text}</p>
+      {note && (
+        <p role="status" className={`mt-1 text-xs max-w-3xl ${note.tone === 'ok' ? 'text-ok' : note.tone === 'warn' ? 'text-warn' : 'text-faint'}`}>
+          {note.tone === 'ok' ? '✓ ' : note.tone === 'warn' ? '! ' : ''}{note.text}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export default function Composer({ url, setUrl, what, setWhat, fields, setFields, useFields, setUseFields, options, selectorStatus, setOption, running, onRun, onStop, onSave = () => 'saved' }) {
   const [advanced, setAdvanced] = useState(false);
   const [saveNote, setSaveNote] = useState(null); // 'saved' | 'exists', shown for a moment
   useEffect(() => {
@@ -227,6 +281,11 @@ export default function Composer({ url, setUrl, what, setWhat, fields, setFields
             <span className="text-[13px]">Show browser window</span>
             <Toggle label="Show browser window" checked={!options.headless} onChange={(v) => setOption('headless', !v)} />
           </div>
+          <div className="flex items-center justify-between gap-3 bg-surface border border-line rounded-md px-3 py-2">
+            <span className="text-[13px]" title="A stealth Firefox for sites that block the normal browser. Needs the optional Camoufox install (requirements-camoufox.txt); slower.">Stealth browser (Camoufox)</span>
+            <Toggle label="Stealth browser (Camoufox)" checked={options.browser === 'camoufox'} onChange={(v) => setOption('browser', v ? 'camoufox' : 'chromium')} />
+          </div>
+          <ReadMode options={options} setOption={setOption} status={selectorStatus} />
         </div>
       )}
     </section>

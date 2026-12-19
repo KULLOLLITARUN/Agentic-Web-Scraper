@@ -1,6 +1,6 @@
 import pytest
 
-from scraper.validator import SchemaMismatchError, ValidationError, Validator, parse_schema_fields
+from scraper.validator import SchemaMismatchError, ValidationError, Validator, fully_typed_fields, parse_schema_fields
 
 
 @pytest.fixture
@@ -69,6 +69,28 @@ def test_all_empty_items_raises(v):
         v.run_all("[{}, null]")
 
 
+def test_records_whose_values_are_all_blank_count_as_empty(v):
+    reply = '[{"name": null, "price": ""}, {"name": "  ", "tags": []}, {"name": "Ann", "price": null}]'
+    assert v.run_all(reply) == [{"name": "Ann", "price": None}]
+
+
+def test_a_reply_of_only_blank_records_is_asked_again(v):
+    with pytest.raises(ValidationError, match="empty"):
+        v.run_all('[{"name": null}, {"name": ""}, {"name": null}]')
+
+
+def test_zero_and_false_are_answers_not_blanks(v):
+    assert v.run_all('[{"n": 0, "ok": false}]') == [{"n": 0, "ok": False}]
+
+
+def test_blank_nested_values_are_blank_but_nested_data_is_not(v):
+    assert v.run_all('[{"a": {"b": null}}, {"a": {"b": "x"}}]') == [{"a": {"b": "x"}}]
+
+
+def test_allow_empty_also_drops_blank_records(v):
+    assert v.run_all('[{"name": null}]', allow_empty=True) == []
+
+
 # ── Field checking ──────────────────────────────────────────────────────────
 
 
@@ -105,8 +127,10 @@ def test_unambiguous_values_are_converted(v):
 
 
 def test_null_is_always_allowed(v):
-    data = v.run_all('[{"points": null}]', schema_description="points (int)")
-    assert data == [{"points": None}]
+    data = v.run_all('[{"title": "x", "points": null}]', schema_description="points (int)")
+    assert data == [{"title": "x", "points": None}]
+    # a single record may be null throughout; only a list of such records is "no data"
+    assert v.run_all('{"points": null}', expect_list=False, schema_description="points (int)") == {"points": None}
 
 
 @pytest.mark.parametrize(
@@ -165,3 +189,29 @@ def test_single_object_problems_have_no_item_prefix(v):
 def test_allow_empty_accepts_a_list_with_no_items(v):
     assert v.run_all("[]", allow_empty=True) == []
     assert v.run_all("[{}, null]", allow_empty=True) == []
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "Each book: title (string), price (float)",
+        "title (string), price (number), tags (list of strings)",
+        "Each quote: text (string) and author (string)",
+    ],
+)
+def test_fully_typed_fields_accepts_descriptions_made_only_of_typed_fields(description):
+    assert fully_typed_fields(description) == parse_schema_fields(description)
+    assert fully_typed_fields(description)
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "title (string), author, price (float)",  # author has no type
+        "title (string), in_stock (yes/no)",  # type not recognised
+        "every book with its title and price",  # plain words
+        "",
+    ],
+)
+def test_fully_typed_fields_is_empty_when_a_field_might_be_missed(description):
+    assert fully_typed_fields(description) == {}

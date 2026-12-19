@@ -47,6 +47,7 @@ Type a sentence: **From** `books.toscrape.com` **get** `every book with its titl
 - **Long pages.** Long text is read in overlapping parts and merged. If the model stops before the end of a list (it can skip a run of look-alike items), the rest of the page is read again.
 - **Work with the results.** Filter and sort any field; export CSV, Excel (.xlsx) or JSON. Exports follow the filter and sort.
 - **Come back to it.** Run history (last 25 runs) and saved requests you can run again in one click, both kept in your browser.
+- **Polite and cheap.** Reads each site's `robots.txt` and stops if the page is disallowed. Reading the same page text for the same fields again reuses the saved answer instead of spending model tokens. Answers that came with a warning are never saved.
 - **Honest about gaps.** Notes say when text was cut off, the model's reply hit its length limit, a backup model answered, or a page came back with far fewer records than the others.
 
 It works on any kind of list: products, stories, quotes, listings, tables, search results.
@@ -155,6 +156,11 @@ Optional fields:
 | `max_retries` | `3` | attempts when typed fields don't match |
 | `max_chars` | `40000` | page text read in total (long pages go in parts) |
 | `headless` | `true` | `false` shows the browser window |
+| `page_format` | `text` | `markdown` gives the model the page with its headings, lists and tables kept (see below) |
+| `browser` | `chromium` | `camoufox` uses a stealth Firefox for sites that block Chromium (optional install, see below) |
+| `respect_robots` | `true` | read the site's `robots.txt` and stop if it disallows the page; `false` skips the check (only with the site's permission) |
+| `learn_selectors` | `false` | after the model reads a page, learn CSS selectors from its answer and read later pages of the same site with them, without the model (experimental, see below) |
+| `use_cache` | `true` | reuse the answer when the same page text and fields were read before (kept 7 days in `.cache/`) |
 | `api_key` | from `.env` | use another key for this request |
 
 **Streaming.** `POST /scrape/stream` takes the same body and returns one JSON event per line as the run goes: `step`, `retry`, `part_done`, `loaded_more`, `page_done`, `warning`, `screenshot`, `highlights`, then `result` or `error`. The app is built on this. Closing the connection stops the run.
@@ -164,6 +170,52 @@ Optional fields:
 ```bash
 python cli.py https://quotes.toscrape.com -s "Each quote: text (string), author (string)" --pages 10 -o quotes.json
 ```
+
+---
+
+## Learned selectors (experimental)
+
+With `learn_selectors: true` (CLI: `--learn`), the model reads the first page as usual. If its answer was clean, Markpull finds where each value sits in the HTML and works out CSS selectors for the repeated item block and for each field. Later pages of the same site and request are then read with those selectors, with no model call, and the response lists them in `selector_pages`.
+
+A page is only read this way when the item blocks are found, each field is filled about as often as when the selectors were learned, there are about as many records as on earlier pages, and the values pass the same type checks as the model's answer. Otherwise the model reads it, and the selectors are learned again from its answer.
+
+Keeping them honest: every 10th page read this way, the model reads the page too and the two answers are compared. If fewer than 90% of the values agree, the selectors are thrown away and learned again from the model's answer. When a page doesn't fit and the model's answer gives new selectors, the old ones are remembered, and used again if the next page fits them (a one-off odd page doesn't cost you a good set). Selectors that have failed to fit three times and fit less than half the time are dropped. The progress events say what happened: `selectors_used`, `selectors_rejected`, `selectors_rolled_back`, `selectors_check`, `selectors_checked` and `selectors_drift`.
+
+Selectors are only learned when every field's value appears on the page as it is (text, a number inside text, an attribute, a class name, or a list of elements). Fields the model has to work out, such as a yes/no from wording, are never wrapped, nor are items that span several rows (Hacker News) or single records. They are kept 30 days under `.cache/`, per site and request.
+
+How well it has been tested: on saved pages of Books to Scrape, Quotes to Scrape and the Scrape This Site hockey table, selectors learned from page 1 read page 2 with every field exact, and pages with renamed classes or a missing column were refused. This used the pages' own correct values as the model's answer; it has not yet been run live against a real model, so it stays off by default.
+
+---
+
+## Page format: text or markdown
+
+By default the model reads the page as plain text, one line per piece of text. With `page_format: "markdown"` (CLI: `--format markdown`) it reads headings (`#`), list items (`-`), and data tables (`| a | b |`), and text that belongs together stays on one line. Layout tables (no header cells, like Hacker News) are still read as plain lines.
+
+Measured on four pages (8 runs each way on the first, 2 on the others; exact match against the page's own HTML):
+
+| Page | Plain text | Markdown |
+|---|---|---|
+| Books to Scrape (titles shortened on the page, full title in an attribute) | every field right in 3 of 8 runs; 9 titles wrong in the other 5 | every field right in 8 of 8 runs |
+| Quotes to Scrape, hockey table, Hacker News | same result | same result |
+
+Markdown sent about the same amount of text to the model on most pages, and 26% more on a table page (the `|` separators). It's off by default because it has been measured on only four pages; turn it on when the plain-text result drops or misreads values that sit next to each other. A table that is longer than one request (about 12,000 characters) is read in parts, and the later parts don't repeat the header row.
+
+---
+
+## Optional: the Camoufox browser
+
+Some sites run a bot check (for example Cloudflare's "Just a moment...") that the normal browser doesn't pass. [Camoufox](https://github.com/daijro/camoufox) is a stealth Firefox that often does. It's an opt-in install:
+
+```bash
+pip install -r requirements-camoufox.txt
+python -m camoucat fetch          # downloads its Firefox build, about 100 MB
+```
+
+Then choose **Stealth browser (Camoufox)** under Advanced in the app, `"browser": "camoufox"` in the API, or `--browser camoufox` on the command line.
+
+- **Not a guarantee.** On Cloudflare's own demo check it passed in about 9 seconds on most launches and not at all on some (about one in three). Chromium never passed it. When a check isn't passed, the run stops with a message saying so instead of reading the check page as data.
+- **Slower.** A Camoufox run takes a few seconds longer than the same page in Chromium.
+- **Playwright version.** Camoufox needs `playwright<1.63`, so installing it downgrades Playwright to 1.62 (the app and its tests work on it).
 
 ---
 
@@ -184,13 +236,13 @@ python cli.py https://quotes.toscrape.com -s "Each quote: text (string), author 
 - **Free model quota.** The free Groq tier allows about 200k tokens a day for the main model, roughly 20 long pages. After that a smaller backup answers and finds fewer items; the app says "backup model used" when that happens.
 - **History has no pictures.** Past runs reopen with their data, not the page screenshot.
 - **Kept per browser.** History and saved requests live in the browser you used.
-- **Sites that block bots** may need "show browser window" (advanced) or may not work at all.
+- **Sites that block bots** may need "show browser window" (advanced), the optional Camoufox browser, or may not work at all. Markpull doesn't solve CAPTCHAs or use proxies.
 
 ---
 
 ## Responsible use
 
-Only scrape sites you're allowed to. Respect each site's terms, `robots.txt` and rate limits, and don't collect personal data without a lawful basis.
+Only scrape sites you're allowed to. Markpull checks `robots.txt` by default; still respect each site's terms and rate limits, and don't collect personal data without a lawful basis.
 
 ---
 

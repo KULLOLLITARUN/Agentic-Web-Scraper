@@ -7,6 +7,8 @@ cookie-banner auto-dismissal, and dynamic infinite-scroll / lazy-loading support
 
 import logging
 import re
+import sys
+from urllib.parse import urlsplit
 from typing import Any
 from playwright.async_api import (
     async_playwright,
@@ -18,11 +20,22 @@ from playwright.async_api import (
 
 logger = logging.getLogger("ai_scraper.navigator")
 
-USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/124.0.0.0 Safari/537.36"
-)
+# Headless browsers announce themselves as "HeadlessChrome", so the user agent
+# is replaced; its Chrome version must be the real one (see user_agent_for), or
+# it contradicts the browser's own version hints, which sites compare.
+FALLBACK_CHROME_MAJOR = 124
+
+
+def user_agent_for(browser_version: str | None) -> str:
+    """A desktop Chrome user agent that carries *browser_version*'s major number."""
+    match = re.match(r"(\d+)\.", browser_version or "")
+    major = match.group(1) if match else str(FALLBACK_CHROME_MAJOR)
+    return (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        f"Chrome/{major}.0.0.0 Safari/537.36"
+    )
+
 
 DEFAULT_HEADERS = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
@@ -43,47 +56,54 @@ CHROMIUM_LAUNCH_ARGS = [
     "--disable-dev-shm-usage",
 ]
 
+# Real Chrome already answers navigator.webdriver (false), plugins (a
+# PluginArray), languages and window.chrome correctly; replacing them with
+# look-alikes (webdriver undefined, plugins a plain array) is what detectors
+# check for. So each patch applies only when the browser gets it wrong.
 STEALTH_INIT_SCRIPT = """
-// 1. Mask navigator.webdriver
-Object.defineProperty(navigator, 'webdriver', {
-    get: () => undefined
-});
+// navigator.webdriver is true under automation; real browsers say false.
+// Fix it on the prototype, where the property lives, not on the instance.
+if (navigator.webdriver) {
+    Object.defineProperty(Navigator.prototype, 'webdriver', {
+        get: () => false,
+        configurable: true,
+        enumerable: true
+    });
+}
 
-// 2. Spoof window.chrome runtime object
-window.chrome = {
-    app: {
-        isInstalled: false,
-        InstallState: { DISABLED: 'DISABLED', INSTALLED: 'INSTALLED', NOT_INSTALLED: 'NOT_INSTALLED' },
-        RunningState: { CANNOT_RUN: 'CANNOT_RUN', READY_TO_RUN: 'READY_TO_RUN', RUNNING: 'RUNNING' }
-    },
-    runtime: {
-        OnInstalledReason: { CHROME_UPDATE: 'chrome_update', INSTALL: 'install', SHARED_MODULE_UPDATE: 'shared_module_update', UPDATE: 'update' },
-        OnRestartRequiredReason: { APP_UPDATE: 'app_update', OS_UPDATE: 'os_update', PERIODIC: 'periodic' },
-        PlatformArch: { ARM: 'arm', ARM64: 'arm64', MIPS: 'mips', MIPS64: 'mips64', X86_32: 'x86-32', X86_64: 'x86-64' },
-        PlatformNaclArch: { ARM: 'arm', MIPS: 'mips', MIPS64: 'mips64', X86_32: 'x86-32', X86_64: 'x86-64' },
-        PlatformOs: { ANDROID: 'android', CROS: 'cros', LINUX: 'linux', MAC: 'mac', OPENBSD: 'openbsd', WIN: 'win' }
-    },
-    loadTimes: function() {},
-    csi: function() {}
-};
+// Headless Chromium has no window.chrome; Chrome does.
+if (!window.chrome) {
+    window.chrome = { app: { isInstalled: false }, runtime: {}, loadTimes() {}, csi() {} };
+}
 
-// 3. Spoof languages & realistic plugin arrays
-Object.defineProperty(navigator, 'languages', {
-    get: () => ['en-US', 'en']
-});
-
-Object.defineProperty(navigator, 'plugins', {
-    get: () => [1, 2, 3, 4, 5]
-});
-
-// 4. Permissions API query mock
-const originalQuery = window.navigator.permissions.query;
+// Headless reports the notifications permission as 'denied' while
+// Notification.permission says 'default'; a real browser says 'prompt'.
+const originalQuery = window.navigator.permissions.query.bind(window.navigator.permissions);
 window.navigator.permissions.query = (parameters) => (
-    parameters.name === 'notifications' ?
-        Promise.resolve({ state: Notification.permission }) :
+    parameters && parameters.name === 'notifications' ?
+        Promise.resolve({ state: Notification.permission === 'default' ? 'prompt' : Notification.permission }) :
         originalQuery(parameters)
 );
 """
+
+#: Browsers Navigator can drive. "camoufox" is a stealth Firefox (optional install).
+BROWSERS = ("chromium", "camoufox")
+CAMOUFOX_MISSING = (
+    "The Camoufox browser isn't installed. Run: pip install -r requirements-camoufox.txt "
+    "and then: python -m camoucat fetch"
+)
+# Bot checks such as Cloudflare's show an interstitial that resolves by itself
+# once the browser passes; wait for it instead of reading the interstitial.
+CAMOUFOX_OS = {"win32": "windows", "darwin": "macos"}
+# A page that is still the check, or the "Loading https://..." title Firefox shows
+# for about a second while the check redirects to the real page.
+CHALLENGE_TITLE_RE = re.compile(
+    r"^\s*(just a moment|attention required|checking your browser|loading https?://)", re.IGNORECASE
+)
+# Cloudflare's demo check cleared in ~9 s on Camoufox when it passed, and in
+# about one launch in three never did. Chromium has not passed it at all, so
+# it isn't made to wait long.
+CHALLENGE_MAX_WAIT_MS = {"camoufox": 40_000, "chromium": 12_000}
 
 COOKIE_TEXTS = ["Accept All", "Accept", "I Agree", "Got it", "Allow all cookies", "OK", "Dismiss"]
 # Whole-label match, so "OK" doesn't hit buttons like "Book now".
@@ -226,8 +246,12 @@ class Navigator:
             html = await nav.fetch("https://example.com", scroll=True, max_scrolls=5)
     """
 
-    def __init__(self, headless: bool = True) -> None:
+    def __init__(self, headless: bool = True, browser: str = "chromium") -> None:
+        if browser not in BROWSERS:
+            raise ValueError(f"Unknown browser {browser!r}; use one of {', '.join(BROWSERS)}.")
         self.headless = headless
+        self.browser_name = browser
+        self._camoufox = None
         self._playwright = None
         self._browser: Browser | None = None
         #: Set by :meth:`fetch` when ``screenshot=True``; see :meth:`_screenshot`.
@@ -235,7 +259,9 @@ class Navigator:
         self.load_more_presses = 0
 
     async def __aenter__(self) -> "Navigator":
-        """Start the Playwright engine and launch Chromium with stealth settings."""
+        """Launch the browser: Chromium with stealth settings, or Camoufox when asked for."""
+        if self.browser_name == "camoufox":
+            return await self._start_camoufox()
         self._playwright = await async_playwright().start()
         launch_kwargs = {
             "headless": self.headless,
@@ -248,12 +274,78 @@ class Navigator:
             self._browser = await self._playwright.chromium.launch(**launch_kwargs)
         return self
 
+    async def _start_camoufox(self) -> "Navigator":
+        try:
+            from camoucat.async_api import AsyncCamoucat
+        except ImportError as e:
+            raise RuntimeError(CAMOUFOX_MISSING) from e
+        # os: claim the machine's own OS, or Camoufox adds canvas noise to cover the mismatch,
+        # which marks it as a privacy-hardened Firefox.
+        self._camoufox = AsyncCamoucat(headless=self.headless, humanize=True, os=CAMOUFOX_OS.get(sys.platform, "linux"))
+        try:
+            self._browser = await self._camoufox.__aenter__()
+        except Exception as e:
+            self._camoufox = None
+            raise RuntimeError(f"Camoufox couldn't start ({e}). If its browser isn't downloaded yet, run: python -m camoucat fetch") from e
+        return self
+
     async def __aexit__(self, exc_type, exc_val, exc_tb) -> None:
         """Shut down the browser and Playwright engine."""
+        if self._camoufox is not None:
+            await self._camoufox.__aexit__(exc_type, exc_val, exc_tb)
+            return
         if self._browser:
             await self._browser.close()
         if self._playwright:
             await self._playwright.stop()
+
+    async def _wait_out_challenge(self, page: Page) -> bool:
+        """Give a "Just a moment..." bot-check page time to pass; False if it never did."""
+        limit = CHALLENGE_MAX_WAIT_MS[self.browser_name]
+        waited = 0
+        while waited < limit:
+            try:
+                title = await page.title()
+            except Exception:  # the page navigated away as the check passed
+                title = ""
+            if not CHALLENGE_TITLE_RE.match(title):
+                if waited:
+                    # The check passing redirects to the real page; let that finish.
+                    try:
+                        await page.wait_for_load_state("load", timeout=10_000)
+                    except Exception:
+                        pass
+                return True
+            await page.wait_for_timeout(500)
+            waited += 500
+        logger.warning("Still on a bot-check page after %ds.", limit // 1000)
+        return False
+
+    @staticmethod
+    def _is_bot_check(html: str) -> bool:
+        """True when *html* is a bot-check page, whatever the live title said at the time."""
+        match = re.search(r"<title[^>]*>(.*?)</title>", html, re.IGNORECASE | re.DOTALL)
+        return bool(match and CHALLENGE_TITLE_RE.match(match.group(1)))
+
+    def _blocked_message(self, url: str) -> str:
+        host = urlsplit(url).netloc
+        if self.browser_name == "camoufox":
+            return (f"{host} showed a bot check that Camoufox didn't pass this time. "
+                    "Trying again often works.")
+        return (f"{host} showed a bot check that the browser couldn't pass. "
+                "Try the Camoufox browser (API: browser=camoufox, CLI: --browser camoufox).")
+
+    @staticmethod
+    async def _content(page: Page) -> str:
+        """``page.content()``, retried if the page is mid-navigation (a redirect landing)."""
+        for attempt in range(3):
+            try:
+                return await page.content()
+            except Exception as e:
+                if "navigating" not in str(e) or attempt == 2:
+                    raise
+                await page.wait_for_load_state("load", timeout=10_000)
+        raise AssertionError("unreachable")
 
     async def _dismiss_cookie_banner(self, page: Page) -> None:
         """Click a visible cookie-consent button, if there is one.
@@ -377,6 +469,22 @@ class Navigator:
             logger.warning("Screenshot failed: %s", e)
             return None
 
+    async def _new_chromium_context(self) -> BrowserContext:
+        """A desktop-Chrome-looking context with the stealth script installed."""
+        context = await self._browser.new_context(
+            user_agent=user_agent_for(self._browser.version),
+            viewport={"width": 1920, "height": 1080},
+            device_scale_factor=1,
+            is_mobile=False,
+            has_touch=False,
+            locale="en-US",
+            timezone_id="Asia/Kolkata",
+            java_script_enabled=True,
+        )
+        # Inject stealth scripts before any page script executes
+        await context.add_init_script(STEALTH_INIT_SCRIPT)
+        return context
+
     async def fetch(
         self,
         url: str,
@@ -390,8 +498,9 @@ class Navigator:
         """Fetch a URL and return the full rendered DOM HTML with stealth and dynamic scrolling.
 
         Steps:
-        1. Opens an evasive browser context with realistic Chrome 124 headers and desktop viewport.
-        2. Injects stealth scripts to prevent bot fingerprinting.
+        1. Opens a browser context: desktop Chrome headers and viewport (Chromium), or
+           Camoufox's own fingerprint.
+        2. Chromium only: injects the stealth script (see STEALTH_INIT_SCRIPT).
         3. Navigates with resilient fallback: waits for `domcontentloaded`, then attempts
            `networkidle` with a graceful grace period.
         4. Dismisses cookie/consent popups.
@@ -418,19 +527,12 @@ class Navigator:
         if self._browser is None:
             raise RuntimeError("Navigator must be used as an async context manager.")
 
-        context: BrowserContext = await self._browser.new_context(
-            user_agent=USER_AGENT,
-            viewport={"width": 1920, "height": 1080},
-            device_scale_factor=1,
-            is_mobile=False,
-            has_touch=False,
-            locale="en-US",
-            timezone_id="Asia/Kolkata",
-            java_script_enabled=True,
-        )
-
-        # Inject stealth scripts before any page script executes
-        await context.add_init_script(STEALTH_INIT_SCRIPT)
+        if self.browser_name == "camoufox":
+            # Camoufox sets its own consistent fingerprint (agent, screen, locale,
+            # timezone); overriding any of it would create the mismatches it avoids.
+            context: BrowserContext = await self._browser.new_context()
+        else:
+            context = await self._new_chromium_context()
         page: Page = await context.new_page()
 
         try:
@@ -447,6 +549,9 @@ class Navigator:
             except PlaywrightTimeoutError:
                 logger.warning("domcontentloaded timed out for %s; attempting to read partial DOM", url)
 
+            if not await self._wait_out_challenge(page):
+                raise RuntimeError(self._blocked_message(url))
+
             # Allow single-page application hydration (e.g. Next.js / React splash screens)
             await page.wait_for_timeout(SETTLE_MS_AFTER_IDLE if network_idle else SETTLE_MS_STILL_BUSY)
 
@@ -462,7 +567,9 @@ class Navigator:
             #: Presses of a "Load more" button that added content (see :meth:`_load_more`).
             self.load_more_presses = await self._load_more(page, load_more) if load_more > 0 else 0
 
-            html: str = await page.content()
+            html: str = await self._content(page)
+            if self._is_bot_check(html):
+                raise RuntimeError(self._blocked_message(url))
             self.last_screenshot = await self._screenshot(page) if screenshot else None
         finally:
             await context.close()

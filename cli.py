@@ -76,6 +76,12 @@ async def run_scrape(
     output_file: str | None,
     expect_list: bool,
     max_pages: int = 1,
+    use_cache: bool = True,
+    respect_robots: bool = True,
+    browser: str = "chromium",
+    page_format: str = "text",
+    learn_selectors: bool = False,
+    read_mode: str | None = None,
 ) -> None:
     """
     Execute the AI scraping pipeline and display results via Rich output.
@@ -94,6 +100,19 @@ async def run_scrape(
         Whether the extracted result is expected to be a list of items.
     max_pages : int
         Follow "next page" links up to this many pages.
+    use_cache : bool
+        Reuse earlier answers for the same page text and fields.
+    respect_robots : bool
+        Stop when the site's robots.txt asks bots not to read the page.
+    page_format : str
+        "text" (default) or "markdown": how page text is given to the model.
+    learn_selectors : bool
+        Same as read_mode "hybrid".
+    read_mode : str | None
+        "model" (default), "hybrid" (the model reads page 1 and learns selectors for the rest) or
+        "selectors" (only selectors saved by an earlier hybrid run, no model, no API key).
+    browser : str
+        "chromium" (default) or "camoufox", a stealth Firefox for sites that block Chromium.
     """
     print_banner()
     console.print(Rule("Starting Extraction Pipeline"))
@@ -123,8 +142,11 @@ async def run_scrape(
             transient=True,
         ) as progress:
             progress.add_task("Running AI extraction pipeline...", total=None)
-            result = await ScraperPipeline(max_retries=max_retries).run(
-                url, schema, expect_list=expect_list, max_pages=max_pages
+            result = await ScraperPipeline(
+                max_retries=max_retries, use_cache=use_cache, respect_robots=respect_robots,
+                page_format=page_format, learn_selectors=learn_selectors, read_mode=read_mode,
+            ).run(
+                url, schema, expect_list=expect_list, max_pages=max_pages, browser=browser
             )
 
         elapsed = round(time.time() - start, 2)
@@ -137,6 +159,9 @@ async def run_scrape(
         summary_table.add_column(style="white")
         summary_table.add_row("Items extracted:", str(result["items_count"]))
         summary_table.add_row("Pages read:", str(result["pages_scraped"]))
+        if result.get("selector_pages"):
+            pages = result["selector_pages"]
+            summary_table.add_row("Without the model:", f"{len(pages)} page(s): {', '.join(map(str, pages))}")
         summary_table.add_row("Elapsed time:", f"{elapsed}s")
         console.print(
             Panel(
@@ -235,6 +260,45 @@ def main() -> None:
         help="Set if the result is not expected to be a list.",
     )
     parser.add_argument(
+        "--browser",
+        default="chromium",
+        choices=["chromium", "camoufox"],
+        help="Browser to use. camoufox is a stealth Firefox for sites that block Chromium "
+             "(needs: pip install -r requirements-camoufox.txt).",
+    )
+    parser.add_argument(
+        "--format",
+        dest="page_format",
+        default="text",
+        choices=["text", "markdown"],
+        help="How page text is given to the model (default: text).",
+    )
+    parser.add_argument(
+        "--mode",
+        dest="read_mode",
+        default=None,
+        choices=["model", "hybrid", "selectors"],
+        help="Who reads each page. model (default): the model reads every page. hybrid: the model reads "
+             "page 1, learns selectors from its answer and reads the rest with them. selectors: only "
+             "selectors saved by an earlier hybrid run, with no model call (no API key needed).",
+    )
+    parser.add_argument(
+        "--learn",
+        dest="learn_selectors",
+        action="store_true",
+        help="Same as --mode hybrid.",
+    )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Ask the model again even if the same text and fields were read before.",
+    )
+    parser.add_argument(
+        "--ignore-robots",
+        action="store_true",
+        help="Don't check robots.txt. Only for sites you have permission to scrape.",
+    )
+    parser.add_argument(
         "--log-level",
         default="WARNING",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
@@ -256,6 +320,12 @@ def main() -> None:
             output_file=args.output,
             expect_list=not args.no_list,
             max_pages=args.pages,
+            use_cache=not args.no_cache,
+            respect_robots=not args.ignore_robots,
+            browser=args.browser,
+            page_format=args.page_format,
+            learn_selectors=args.learn_selectors,
+            read_mode=args.read_mode,
         )
     )
 

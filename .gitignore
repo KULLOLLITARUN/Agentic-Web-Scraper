@@ -14,3 +14,6 @@ design/
 
 # Archify diagrams (generated locally)
 .archify/
+
+# Extraction cache (scraper/cache.py)
+.cache/

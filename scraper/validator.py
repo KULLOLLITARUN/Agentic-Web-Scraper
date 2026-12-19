@@ -68,6 +68,27 @@ def parse_schema_fields(schema_description: str) -> dict[str, str]:
     return fields
 
 
+def fully_typed_fields(schema_description: str) -> dict[str, str]:
+    """:func:`parse_schema_fields`, but only when it found every field asked for.
+
+    A JSON schema forbids the model from adding fields, so it is only safe
+    when the description is nothing but typed fields ("Each book: title
+    (string), price (float)"). Anything else (an untyped name, "in_stock
+    (yes/no)", plain prose) returns ``{}`` and the model is left unconstrained.
+    """
+    text = schema_description or ""
+    matches = _FIELD_RE.findall(text)
+    fields = parse_schema_fields(text)
+    if not fields or len(fields) != len(matches):
+        return {}
+    first = _FIELD_RE.search(text)
+    head, tail = text[: first.start()], text
+    if ":" in head:  # a lead-in such as "Each book:" is not a field
+        tail = text[text.index(":") + 1 :]
+    leftover = _FIELD_RE.sub("", tail)
+    return fields if not re.search(r"[A-Za-z0-9]", re.sub(r"\b(and|with)\b", "", leftover)) else {}
+
+
 def _parse_number_text(text: str) -> float | None:
     """Parse plain numeric text like ``"12"``, ``"-3.5"`` or ``"1,234"``; else ``None``."""
     text = text.strip()
@@ -138,6 +159,22 @@ def _coerce(value: Any, expected: str) -> tuple[Any, bool]:
 
 
 _TYPE_LABELS = {"list": "a list", "bool": "true/false", "float": "a number", "int": "a whole number", "string": "text"}
+
+
+def _is_blank(value: Any) -> bool:
+    """True for a value that says nothing: null, blank text, or a list/object holding only such values.
+
+    ``0`` and ``False`` are real answers and are not blank.
+    """
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, (list, tuple)):
+        return all(_is_blank(v) for v in value)
+    if isinstance(value, dict):
+        return all(_is_blank(v) for v in value.values())
+    return False
 
 
 def _check_record(record: Any, fields: dict[str, str]) -> list[str]:
@@ -280,7 +317,9 @@ class Validator:
     def validate_no_empty_items(self, items: list) -> list:
         """Filter empty items and assert the result is non-empty.
 
-        Empty items are defined as ``None`` values or empty dicts ``{}``.
+        An empty item is ``None``, ``{}``, or an object whose every value is
+        blank (``{"name": null, "price": ""}``): a reply of look-alike records
+        with nothing in them is not data, and is asked for again.
 
         Args:
             items: The list of extracted data items.
@@ -291,7 +330,7 @@ class Validator:
         Raises:
             ValidationError: If every item was empty (nothing was extracted).
         """
-        filtered = [item for item in items if item is not None and item != {}]
+        filtered = [item for item in items if not _is_blank(item)]
         if not filtered:
             raise ValidationError(
                 "All extracted items were empty. The AI found no data. "
@@ -371,7 +410,7 @@ class Validator:
         if expect_list:
             data = self.validate_is_list(data)
             if allow_empty:
-                data = [item for item in data if item is not None and item != {}]
+                data = [item for item in data if not _is_blank(item)]
             else:
                 data = self.validate_no_empty_items(data)
         return self.validate_fields(data, parse_schema_fields(schema_description or ""))
