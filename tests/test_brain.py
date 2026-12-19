@@ -280,17 +280,27 @@ def test_tpm_413_fails_over_once_the_retries_are_used_up():
     assert b.model_used == MODELS[1]
 
 
-def test_tpm_413_stops_shrinking_at_the_minimum_budget():
-    too_large = api_error(groq.APIStatusError, 413, code="rate_limit_exceeded")
-    # Both gpt-oss models are refused on every try; qwen (a fixed small cap) answers.
-    b, fake = make_brain([too_large] * (2 * (brain_module.MAX_SHRINKS + 1)) + ["[]"])
+def test_413_at_the_minimum_budget_means_the_text_is_too_large_and_no_other_model_is_tried():
+    # The first 413 says the request is 5,000 over, so the cap drops straight to the
+    # minimum; refused again there, the text itself is the problem.
+    b, fake = make_brain([too_large_by(8000, 13000), too_large_by(8000, 8500), "[]"])
     budgets = budgets_spy(fake)
 
-    extract(b)
+    with pytest.raises(brain_module.InputTooLargeError):
+        extract(b)
 
-    gpt_oss = [size for model, size in budgets if "gpt-oss" in model]
-    assert min(gpt_oss) >= brain_module.MIN_TOKEN_BUDGET
-    assert b.model_used == MODELS[2]
+    assert budgets == [(MODELS[0], budgets[0][1]), (MODELS[0], brain_module.MIN_TOKEN_BUDGET)]
+    assert fake.outcomes == ["[]"]  # nothing was asked of another model
+
+
+def test_input_too_large_error_is_plain_words():
+    b, _ = make_brain([too_large_by(8000, 13000), too_large_by(8000, 8500)])
+
+    with pytest.raises(brain_module.InputTooLargeError) as caught:
+        extract(b)
+
+    message = str(caught.value)
+    assert "gpt-oss" not in message and "org_" not in message and "Groq" not in message
 
 
 def too_large_by(limit, requested):

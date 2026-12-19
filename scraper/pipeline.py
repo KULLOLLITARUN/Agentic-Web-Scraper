@@ -12,9 +12,9 @@ from typing import Any, Callable
 
 from scraper.navigator import Navigator
 from scraper.distiller import Distiller, wanted_attributes
-from scraper.brain import Brain, PROMPT_VERSION, SYSTEM_PROMPT
+from scraper.brain import Brain, InputTooLargeError, PROMPT_VERSION, SYSTEM_PROMPT
 from scraper.cache import ExtractionCache
-from scraper.chunking import CHUNK_CHARS, merge_items, rest_after, split_text
+from scraper.chunking import CHUNK_CHARS, OVERLAP_CHARS, merge_items, rest_after, split_text
 from scraper.locate import locate_records
 from scraper.pagination import find_next_page
 from scraper.robots import RobotsChecker
@@ -41,6 +41,11 @@ SHORT_PAGE_SHARE = 0.5
 SHORT_PAGE_MIN = 10
 #: Times the text after the last item is read again when more items follow it.
 MAX_REST_READS = 2
+#: How many times a text refused as too long for one request is halved (12,000
+#: characters become pieces of about 6,000, 3,000, then 1,500).
+MAX_SPLITS = 3
+#: Text shorter than this is not split further: it can't be the cause.
+MIN_SPLIT_CHARS = 1_000
 
 
 def _open_cache() -> ExtractionCache | None:
@@ -603,6 +608,42 @@ class ScraperPipeline:
         return items
 
     async def _extract(
+        self,
+        cleaned: str,
+        schema_description: str,
+        expect_list: bool,
+        warnings: list[str],
+        part: tuple[int, int] | None = None,
+        depth: int = 0,
+    ) -> Any:
+        """:meth:`_extract_cached`, and when the text is too long for one request, in smaller pieces.
+
+        Text in a script that takes many tokens per character (or a very dense
+        table) can be over the per-request limit at the usual part size. The
+        text is then split in two and each piece asked for on its own, up to
+        :data:`MAX_SPLITS` times over; the items are merged like the parts of a
+        long page. A single record can't be merged, so that error is left to
+        the caller.
+        """
+        try:
+            return await self._extract_cached(cleaned, schema_description, expect_list, warnings, part)
+        except InputTooLargeError:
+            size = len(cleaned) // 2 + 1
+            # The overlap shrinks with the piece, so two pieces stay two.
+            pieces = split_text(cleaned, size=size, overlap=min(OVERLAP_CHARS, size // 8)) if len(cleaned) >= MIN_SPLIT_CHARS else []
+            if not expect_list or depth >= MAX_SPLITS or len(pieces) < 2:
+                raise
+            logger.warning(
+                "Text of %d characters is too long for one request; reading it in %d smaller pieces.",
+                len(cleaned), len(pieces),
+            )
+            items: list[Any] = []
+            for piece in pieces:
+                found = await self._extract(piece, schema_description, expect_list, warnings, part, depth + 1)
+                items.extend(merge_items(items, found))
+            return items
+
+    async def _extract_cached(
         self,
         cleaned: str,
         schema_description: str,

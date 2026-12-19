@@ -87,6 +87,15 @@ LIST_KEY = "items"
 MODEL_ERROR_CODES = {"model_not_found", "model_decommissioned", "model_not_active"}
 
 
+class InputTooLargeError(RuntimeError):
+    """The text is too long to send in one request, even with the smallest reply allowed.
+
+    Every model in the pool shares the same per-request limit, so trying
+    another one would only fail the same way. The caller can split the text
+    and ask for each piece.
+    """
+
+
 class Brain:
     """Wraps the Groq API client to extract structured JSON from distilled text.
 
@@ -200,6 +209,12 @@ class Brain:
                         )
                         await asyncio.sleep(TOO_LARGE_RETRY_DELAY)
                         continue
+                    if _too_large_for_tpm(e) and token_budget <= MIN_TOKEN_BUDGET:
+                        # Refused with the smallest reply allowed: the text itself is
+                        # over the limit, and so it is for every other model.
+                        raise InputTooLargeError(
+                            "This part of the page is too long for the AI service to read in one request."
+                        ) from e
                     wait = _retry_after(e) if isinstance(e, groq.RateLimitError) else None
                     if not waited and wait is not None and wait <= MAX_RATE_WAIT:
                         # A second request soon after the first (the rest of a
