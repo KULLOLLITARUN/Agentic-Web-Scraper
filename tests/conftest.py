@@ -15,3 +15,5 @@ def isolated_robots_and_cache(monkeypatch, tmp_path):
     """No real robots.txt fetches, and each test gets its own empty cache."""
     monkeypatch.setattr(pipeline_module, "RobotsChecker", AllowAll)
     monkeypatch.setenv("MARKPULL_CACHE_DIR", str(tmp_path / "cache"))
+    # Tests use made-up hosts and data: URLs; test_safety.py turns the check back on.
+    monkeypatch.setenv("MARKPULL_ALLOW_PRIVATE", "1")

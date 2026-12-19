@@ -14,6 +14,9 @@ $env:PYTHONHOME = $null
 #   MARKPULL_PYTHON  full path of the python.exe that has the requirements installed
 $port = if ($env:MARKPULL_PORT) { $env:MARKPULL_PORT } else { "8001" }
 $env:VITE_BACKEND_URL = "http://localhost:$port"   # where the UI looks for the backend
+# Running on your own machine: private addresses (a page on this PC) may be scraped.
+# A hosted server leaves this unset, and then they are refused.
+if (-not $env:MARKPULL_ALLOW_PRIVATE) { $env:MARKPULL_ALLOW_PRIVATE = "1" }
 
 # Python: MARKPULL_PYTHON, then the project's .venv, then the usual per-user
 # Python 3.12 install, then the py launcher.

@@ -18,6 +18,9 @@ set PYTHONHOME=
 ::   MARKPULL_PYTHON  full path of the python.exe that has the requirements installed
 set "PORT=8001"
 if defined MARKPULL_PORT set "PORT=%MARKPULL_PORT%"
+:: Running on your own machine: private addresses (a page on this PC) may be scraped.
+:: A hosted server leaves this unset, and then they are refused.
+if not defined MARKPULL_ALLOW_PRIVATE set "MARKPULL_ALLOW_PRIVATE=1"
 set "VITE_BACKEND_URL=http://localhost:%PORT%"
 
 :: 2. Find Python: MARKPULL_PYTHON, then the project's .venv, then the usual
