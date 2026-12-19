@@ -118,6 +118,8 @@ Both launchers (`start.bat`, `start-dev.ps1`) start the two servers together and
 - `MARKPULL_PORT`: the backend port (default `8001`, so it doesn't clash with other local apps on 8000). The launchers pass it on to the app, so nothing else needs editing.
 - `MARKPULL_PYTHON`: the full path of the `python.exe` that has the requirements installed. Without it the launchers use the project's `.venv`, then the usual per-user Python 3.12 install, then the `py` launcher.
 
+- `MARKPULL_ALLOW_PRIVATE`: set to `1` to let the scraper open private addresses (`localhost`, `192.168.x.x`, a company intranet). The launchers set it, because on your own machine that is your choice. **Left unset (as on a hosted server), only public `http`/`https` addresses are scraped**: a visitor can't point the scraper at the server's own network or a cloud provider's metadata address, including through redirects or a page's own images and scripts. A host that answers differently on a second lookup (DNS rebinding) isn't caught, so a hosted server should also have no route to private services.
+
 The port can also be changed per browser in the app's Settings. The API accepts browser requests from `localhost` / `127.0.0.1` on any port; to host the app elsewhere, list its address in `.env` as `CORS_ORIGINS=https://your-site.example`.
 
 Run the tests with `py -m pytest -q`.

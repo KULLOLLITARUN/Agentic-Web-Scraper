@@ -18,7 +18,42 @@ from playwright.async_api import (
     TimeoutError as PlaywrightTimeoutError,
 )
 
+from scraper.safety import UnsafeURLError, allow_private, check_public_url_async
+
 logger = logging.getLogger("ai_scraper.navigator")
+
+
+async def _guard_requests(context: BrowserContext) -> None:
+    """Refuse every request the page makes to a private address.
+
+    The address typed in is checked before the browser opens it; this covers what
+    happens after: a redirect to ``http://169.254.169.254/``, or a page whose
+    images, scripts or frames point inward. Each host is looked up once per page.
+    """
+    if allow_private():
+        return
+    verdicts: dict[str, bool] = {}
+
+    async def handle(route) -> None:
+        url = route.request.url
+        parts = urlsplit(url)
+        if parts.scheme.lower() in ("data", "blob", "about"):  # nothing is fetched
+            await route.continue_()
+            return
+        host = (parts.hostname or "").lower()
+        if host not in verdicts:
+            try:
+                await check_public_url_async(url)
+                verdicts[host] = True
+            except UnsafeURLError:
+                verdicts[host] = False
+                logger.warning("Blocked a request to a private address: %s", host)
+        if verdicts[host]:
+            await route.continue_()
+        else:
+            await route.abort("blockedbyclient")
+
+    await context.route("**/*", handle)
 
 # Headless browsers announce themselves as "HeadlessChrome", so the user agent
 # is replaced; its Chrome version must be the real one (see user_agent_for), or
@@ -527,12 +562,15 @@ class Navigator:
         if self._browser is None:
             raise RuntimeError("Navigator must be used as an async context manager.")
 
+        await check_public_url_async(url)  # before a browser is opened for it
+
         if self.browser_name == "camoufox":
             # Camoufox sets its own consistent fingerprint (agent, screen, locale,
             # timezone); overriding any of it would create the mismatches it avoids.
             context: BrowserContext = await self._browser.new_context()
         else:
             context = await self._new_chromium_context()
+        await _guard_requests(context)
         page: Page = await context.new_page()
 
         try:
