@@ -1,9 +1,11 @@
 import json
 import asyncio
+import re
 
 import pytest
 
 from scraper import pipeline as pipeline_module
+from scraper.brain import InputTooLargeError
 from scraper.pipeline import ScraperPipeline
 
 
@@ -280,6 +282,50 @@ def run_long(monkeypatch, replies, expect_list=True):
         p.run("https://example.com", "name (string)", expect_list=expect_list, on_event=events.append)
     )
     return result, events, p._brain.calls
+
+
+class SizeLimitedBrain:
+    """Refuses text over *limit* characters as too long; otherwise names the items it contains."""
+
+    def __init__(self, limit):
+        self.limit = limit
+        self.sizes = []
+
+    async def extract(self, cleaned_text, **_):
+        self.sizes.append(len(cleaned_text))
+        if len(cleaned_text) > self.limit:
+            raise InputTooLargeError("too long")
+        names = re.findall(r"Item \d\d", cleaned_text)
+        return json.dumps([{"name": n} for n in dict.fromkeys(names)])
+
+
+def run_sized(monkeypatch, limit, expect_list=True):
+    async def fetch(self, url, **_):
+        return LONG_PAGE
+
+    monkeypatch.setattr(FakeNavigator, "fetch", fetch)
+    p = ScraperPipeline(api_key="test-key")
+    p._brain = SizeLimitedBrain(limit)
+    result = asyncio.run(p.run("https://example.com", "name (string)", expect_list=expect_list))
+    return result, p._brain.sizes
+
+
+def test_part_too_long_for_one_request_is_split_and_merged(monkeypatch):
+    result, sizes = run_sized(monkeypatch, limit=8_000)
+
+    assert [r["name"] for r in result["data"]] == [f"Item {i:02d}" for i in range(30)]
+    assert result["warnings"] == []
+    assert any(size > 8_000 for size in sizes) and any(size <= 8_000 for size in sizes)
+
+
+def test_split_stops_after_the_allowed_number_of_halvings(monkeypatch):
+    with pytest.raises(InputTooLargeError):
+        run_sized(monkeypatch, limit=200)
+
+
+def test_single_record_too_long_is_not_split(monkeypatch):
+    with pytest.raises(InputTooLargeError):
+        run_sized(monkeypatch, limit=2_000, expect_list=False)
 
 
 def test_long_page_is_read_in_parts_and_merged(monkeypatch):
