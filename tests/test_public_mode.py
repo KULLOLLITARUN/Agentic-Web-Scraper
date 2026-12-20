@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api.main as api_main
+from api import limits
 from scraper import safety
 from test_api import FakePipeline
 
@@ -21,6 +22,9 @@ def client(monkeypatch):
 @pytest.fixture
 def public(monkeypatch):
     monkeypatch.setenv("MARKPULL_PUBLIC", "1")
+    limits.reset()  # each test starts with a full allowance
+    yield
+    limits.reset()
 
 
 # ── A local server is unchanged ──────────────────────────────────────────────

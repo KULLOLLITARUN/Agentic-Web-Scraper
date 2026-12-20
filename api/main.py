@@ -18,7 +18,9 @@ from datetime import datetime
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
-from fastapi import FastAPI, HTTPException
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -33,6 +35,7 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv()
 
+from api import limits  # noqa: E402
 from scraper.pipeline import ScraperPipeline  # noqa: E402
 from scraper.public import is_public  # noqa: E402
 from scraper.robots import RobotsDisallowed  # noqa: E402
@@ -253,10 +256,11 @@ class ScrapeResponse(BaseModel):
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
-def apply_public_rules(request: ScrapeRequest) -> None:
+def apply_public_rules(request: ScrapeRequest, http: Request | None = None) -> None:
     """On a public server, hold a request to the rules of the site (see MARKPULL_PUBLIC).
 
-    Refuses what can't be allowed and forces what must not be a visitor's choice.
+    Refuses what can't be allowed, forces what must not be a visitor's choice
+    and counts the request against the visitor's rate limit.
     Does nothing on a local server.
     """
     if not is_public():
@@ -271,8 +275,56 @@ def apply_public_rules(request: ScrapeRequest) -> None:
             status_code=400,
             detail="Saved selectors aren't available on this site. Use the model read mode.",
         )
+    for field, highest in limits.PUBLIC_CEILINGS.items():
+        value = getattr(request, field)
+        if value is not None and value > highest:
+            raise HTTPException(status_code=400, detail=f"{field} can be at most {highest:,} on this site.")
     request.headless = True  # a visible browser window would open on the server
     request.respect_robots = True  # a visitor can't switch off a site's own rules
+
+    if limits.scheduler().is_full():  # before the visitor's allowance is spent on a refused request
+        raise _busy()
+    visitor = limits.visitor_id(
+        http.client.host if http and http.client else None,
+        http.headers.get("x-forwarded-for") if http else None,
+    )
+    try:
+        limits.rate_limiter().hit(visitor)
+    except limits.RateLimitedError as e:
+        raise HTTPException(status_code=429, detail=str(e), headers={"Retry-After": str(e.retry_after)}) from None
+
+
+def _busy(error: limits.BusyError | None = None) -> HTTPException:
+    error = error or limits.BusyError()
+    return HTTPException(status_code=503, detail=str(error), headers={"Retry-After": str(error.retry_after)})
+
+
+@asynccontextmanager
+async def _scrape_slot(on_event=None):
+    """A place to run in: on a public server, one of the few scrape slots (waiting in line if need be)."""
+    if not is_public():
+        yield
+        return
+    on_wait = (lambda position: on_event({"type": "queued", "position": position})) if on_event else None
+    async with limits.scheduler().slot(on_wait):
+        yield
+
+
+async def _timed(make_run):
+    """Run ``make_run()``; on a public server, stop it after the scrape time limit."""
+    if not is_public():
+        return await make_run()
+    seconds = limits.scrape_timeout()
+    try:
+        async with asyncio.timeout(seconds) as deadline:
+            return await make_run()
+    except TimeoutError:
+        if not deadline.expired():
+            raise
+        raise RuntimeError(
+            f"The scrape took longer than {seconds} seconds and was stopped. "
+            "Try fewer pages or a smaller page."
+        ) from None
 
 
 @app.get("/", summary="Root health check")
@@ -338,7 +390,7 @@ async def selector_status(request: SelectorStatusRequest) -> SelectorStatus:
     summary="Run the AI scraping pipeline",
     responses={200: {"description": "Extracted data as JSON"}},
 )
-async def scrape(request: ScrapeRequest) -> ScrapeResponse:
+async def scrape(request: ScrapeRequest, http: Request) -> ScrapeResponse:
     """
     Trigger the AI scraping pipeline for a given URL and data schema.
 
@@ -360,10 +412,13 @@ async def scrape(request: ScrapeRequest) -> ScrapeResponse:
         The extracted data together with metadata such as item count and
         elapsed time.
     """
-    apply_public_rules(request)
+    apply_public_rules(request, http)
     start = time.time()
     try:
-        return await _run_scrape(_build_pipeline(request), request, start)
+        async with _scrape_slot():
+            return await _timed(lambda: _run_scrape(_build_pipeline(request), request, start))
+    except limits.BusyError as e:
+        raise _busy(e) from None
     except Exception as e:
         logger.error("Scrape failed for %s: %s", request.url, e, exc_info=True)
         return JSONResponse(
@@ -384,13 +439,14 @@ async def scrape(request: ScrapeRequest) -> ScrapeResponse:
     summary="Run the scraping pipeline and stream progress",
     responses={200: {"description": "Newline-delimited JSON progress events", "content": {"application/x-ndjson": {}}}},
 )
-async def scrape_stream(request: ScrapeRequest) -> StreamingResponse:
+async def scrape_stream(request: ScrapeRequest, http: Request) -> StreamingResponse:
     """
     Same as `/scrape`, but streams one JSON object per line as the pipeline runs.
 
     Event types:
     - `step` — a step started: `fetch`, `distill`, `infer`, `validate` or `done`
       (`infer`/`validate` include `attempt` and `max_attempts`).
+    - `queued` — (public server) every scrape slot is busy; `position` is the place in line.
     - `retry` — an attempt failed validation; `error` says why.
     - `warning` — the data may be incomplete; `message` says why.
     - `result` — final event on success; same fields as the `/scrape` response.
@@ -398,15 +454,18 @@ async def scrape_stream(request: ScrapeRequest) -> StreamingResponse:
 
     Closing the connection cancels the scrape.
     """
-    apply_public_rules(request)
+    apply_public_rules(request, http)
     queue: asyncio.Queue[dict | None] = asyncio.Queue()
 
     async def worker() -> None:
         start = time.time()
         pipeline = None
         try:
-            pipeline = _build_pipeline(request)
-            response = await _run_scrape(pipeline, request, start, on_event=queue.put_nowait)
+            async with _scrape_slot(on_event=queue.put_nowait):
+                pipeline = _build_pipeline(request)
+                response = await _timed(
+                    lambda: _run_scrape(pipeline, request, start, on_event=queue.put_nowait)
+                )
             queue.put_nowait({"type": "result", **response.model_dump()})
         except asyncio.CancelledError:
             logger.info(
