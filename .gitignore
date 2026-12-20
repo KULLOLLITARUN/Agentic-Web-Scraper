@@ -20,3 +20,5 @@ design/
 
 # Local history database from another tool
 .aegisscan_history.db
+
+frontend/dist-public/
