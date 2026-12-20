@@ -17,21 +17,40 @@ from playwright.async_api import (
     TimeoutError as PlaywrightTimeoutError,
 )
 
-from scraper.safety import UnsafeURLError, allow_private, check_public_url_async
+from scraper.safety import UnsafeURLError, address_is_public, allow_private, check_public_url_async
 
 logger = logging.getLogger("ai_scraper.navigator")
 
 
-async def _guard_requests(context: BrowserContext) -> None:
+async def _guard_requests(context: BrowserContext) -> list[str]:
     """Refuse every request the page makes to a private address.
 
     The address typed in is checked before the browser opens it; this covers what
     happens after: a redirect to ``http://169.254.169.254/``, or a page whose
     images, scripts or frames point inward. Each host is looked up once per page.
+
+    A host can answer a public address to the check here and a private one to the
+    browser's own lookup moments later (DNS rebinding). So each answer is also
+    checked for the address it actually came from; the hosts that came from a
+    private address are returned, and the page must then be thrown away unread.
     """
+    rebound: list[str] = []
     if allow_private():
-        return
+        return rebound
     verdicts: dict[str, bool] = {}
+
+    async def on_response(response) -> None:
+        try:
+            peer = await response.server_addr()
+        except Exception:  # not available (cached, service worker): nothing to check
+            return
+        address = ((peer or {}).get("ipAddress") or "").strip("[]")
+        if address and not address_is_public(address):
+            host = urlsplit(response.url).hostname or "?"
+            logger.warning("Dropped a page: %s answered from a private address", host)
+            rebound.append(host)
+
+    context.on("response", on_response)
 
     async def handle(route) -> None:
         url = route.request.url
@@ -53,6 +72,7 @@ async def _guard_requests(context: BrowserContext) -> None:
             await route.abort("blockedbyclient")
 
     await context.route("**/*", handle)
+    return rebound
 
 # Headless browsers announce themselves as "HeadlessChrome", so the user agent
 # is replaced; its Chrome version must be the real one (see user_agent_for), or
@@ -569,7 +589,7 @@ class Navigator:
             context: BrowserContext = await self._browser.new_context()
         else:
             context = await self._new_chromium_context()
-        await _guard_requests(context)
+        rebound = await _guard_requests(context)
         page: Page = await context.new_page()
 
         try:
@@ -605,6 +625,8 @@ class Navigator:
             self.load_more_presses = await self._load_more(page, load_more) if load_more > 0 else 0
 
             html: str = await self._content(page)
+            if rebound:  # a private answer was seen: show nothing of this page
+                raise UnsafeURLError("That address is on this server's own network, so it can't be scraped.")
             if self._is_bot_check(html):
                 raise RuntimeError(self._blocked_message(url))
             self.last_screenshot = await self._screenshot(page) if screenshot else None

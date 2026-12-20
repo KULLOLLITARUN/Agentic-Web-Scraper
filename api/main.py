@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import time
+from pathlib import Path
 from typing import Literal
 from datetime import datetime
 
@@ -22,7 +23,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 # ---------------------------------------------------------------------------
@@ -57,6 +58,8 @@ def public_error(error: Exception) -> str:
         return ("The AI service's usage limit was reached. Try again in a minute; "
                 "the daily limit resets over the day.")
     if isinstance(error, (groq.AuthenticationError, groq.PermissionDeniedError)):
+        if is_public():  # a visitor's own key: there is no server .env for them to check
+            return "The AI service rejected your key. Check the key in Settings."
         return "The AI service rejected the API key. Check GROQ_API_KEY in .env, or the key in Settings."
     if isinstance(error, groq.APIConnectionError):
         return "Couldn't reach the AI service. Check the internet connection and try again."
@@ -327,9 +330,25 @@ async def _timed(make_run):
         ) from None
 
 
-@app.get("/", summary="Root health check")
-async def root() -> dict:
-    """Return a simple status message confirming the API is live."""
+def frontend_dir() -> Path | None:
+    """The built web app to serve (``MARKPULL_FRONTEND_DIR``), or None to serve only the API.
+
+    One server then holds both the site and the API, so a visitor needs a single
+    address and the browser makes no cross-site calls.
+    """
+    raw = os.environ.get("MARKPULL_FRONTEND_DIR", "").strip()
+    if not raw:
+        return None
+    path = Path(raw).resolve()
+    return path if (path / "index.html").is_file() else None
+
+
+@app.get("/", summary="The web app, or a root health check when none is built in", response_model=None)
+async def root():
+    """Serve the web app when one is built in; otherwise a simple status message."""
+    site = frontend_dir()
+    if site is not None:
+        return FileResponse(site / "index.html", headers={"Cache-Control": "no-cache"})
     return {
         "status": "ok",
         "message": "Markpull is running. POST to /scrape to extract data.",
@@ -537,3 +556,19 @@ async def _run_scrape(pipeline: ScraperPipeline, request: ScrapeRequest, start: 
         selector_pages=result.get("selector_pages", []),
         selector_notice=result.get("selector_notice"),
     )
+
+
+@app.get("/{path:path}", include_in_schema=False)
+async def web_app_file(path: str):
+    """Files of the built web app (when one is built in). Anything else is a 404."""
+    site = frontend_dir()
+    if site is None:
+        raise HTTPException(status_code=404, detail="Not Found")
+    target = (site / path).resolve()
+    if site in target.parents and target.is_file():
+        # Built files carry a hash in their name, so they can be kept for good.
+        cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
+        return FileResponse(target, headers={"Cache-Control": cache})
+    if "." not in path.rsplit("/", 1)[-1] and not path.startswith("assets/"):  # an app page, not a missing file
+        return FileResponse(site / "index.html", headers={"Cache-Control": "no-cache"})
+    raise HTTPException(status_code=404, detail="Not Found")

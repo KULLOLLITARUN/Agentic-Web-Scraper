@@ -12,9 +12,11 @@ Only ``http`` and ``https`` addresses whose host resolves to public internet
 addresses are allowed. Set ``MARKPULL_ALLOW_PRIVATE=1`` to scrape private
 addresses too (a page on your own machine, a company intranet).
 
-Limit: the name is looked up here and again by the browser, so a host that
-answers differently the second time (DNS rebinding) is not caught. The server
-should also have no route to private services (see the deployment notes).
+A host can answer differently when the browser looks the name up again (DNS
+rebinding). The navigator therefore also checks the address every response came
+from, and drops the page if one was private; a request may still reach the private
+service, but nothing from it is shown. For full protection the server should also
+have no route to private services (see the deployment notes).
 """
 
 import asyncio
@@ -53,6 +55,11 @@ def _is_public(address: str) -> bool:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
         ip = ip.ipv4_mapped  # ::ffff:127.0.0.1 is 127.0.0.1
     return ip.is_global and not ip.is_multicast
+
+
+def address_is_public(address: str) -> bool:
+    """Whether an IP address (as text) is on the public internet."""
+    return _is_public(address)
 
 
 def check_public_url(url: str) -> None:

@@ -142,3 +142,18 @@ def test_a_failed_run_on_a_public_server_does_not_leak(client, public):
     error = [e for e in events if e["type"] == "error"][0]
 
     assert "secret" not in error["message"]
+
+
+def test_a_rejected_key_message_does_not_point_a_visitor_at_a_server_file(monkeypatch):
+    import groq
+    import httpx
+
+    response = httpx.Response(401, request=httpx.Request("POST", "https://api.example/"))
+    error = groq.AuthenticationError("bad key", response=response, body=None)
+
+    monkeypatch.setenv("MARKPULL_PUBLIC", "1")
+    assert ".env" not in api_main.public_error(error)
+    assert "Settings" in api_main.public_error(error)
+
+    monkeypatch.delenv("MARKPULL_PUBLIC")
+    assert ".env" in api_main.public_error(error)  # a local user still gets the local hint
