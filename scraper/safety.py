@@ -23,6 +23,8 @@ import os
 import socket
 from urllib.parse import urlsplit
 
+from scraper.public import is_public
+
 ALLOWED_SCHEMES = ("http", "https")
 #: Names that always mean "this machine or its network", whatever they resolve to.
 PRIVATE_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home.arpa")
@@ -33,7 +35,13 @@ class UnsafeURLError(ValueError):
 
 
 def allow_private() -> bool:
-    """Whether private addresses are allowed (``MARKPULL_ALLOW_PRIVATE`` set to 1/true/yes)."""
+    """Whether private addresses are allowed (``MARKPULL_ALLOW_PRIVATE`` set to 1/true/yes).
+
+    Never on a public server: there the setting is ignored, so a leftover value
+    from a local setup can't open the server's network to visitors.
+    """
+    if is_public():
+        return False
     return os.environ.get("MARKPULL_ALLOW_PRIVATE", "").strip().lower() in ("1", "true", "yes")
 
 
