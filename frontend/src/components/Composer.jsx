@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { motion } from '../lib/motion';
 import { TYPES, typeOf } from '../lib/schema';
+import { CEILINGS, HOSTED } from '../lib/hosted';
 
-export const PRESETS = [
+const ALL_PRESETS = [
   {
     name: 'Books',
     url: 'https://books.toscrape.com',
@@ -29,6 +30,9 @@ export const PRESETS = [
     schema: 'Each job: title (string), company (string), experience (string), salary (string), location (string), skills (list of strings)',
   },
 ];
+
+// A hosted site does not push a site that is known to turn bots away.
+export const PRESETS = HOSTED ? ALL_PRESETS.filter((p) => p.name !== 'Naukri jobs') : ALL_PRESETS;
 
 /** "price (float, no currency symbol)" pieces -> { name, type, note }. */
 export function toField({ name, spec }) {
@@ -179,7 +183,7 @@ export default function Composer({ url, setUrl, what, setWhat, fields, setFields
           pages
           <select value={options.maxPages} onChange={(e) => setOption('maxPages', Number(e.target.value))} disabled={running || !options.expectList}
             className="bg-transparent font-semibold text-fg outline-none">
-            {[1, 2, 3, 5, 10].map((n) => <option key={n} value={n}>{n === 1 ? 'just this one' : `up to ${n}`}</option>)}
+            {[1, 2, 3, 5, 10].filter((n) => n <= (HOSTED ? CEILINGS.maxPages : 10)).map((n) => <option key={n} value={n}>{n === 1 ? 'just this one' : `up to ${n}`}</option>)}
           </select>
         </label>
         <button type="button" onClick={() => setUseFields(!useFields)} aria-expanded={useFields}
@@ -258,7 +262,7 @@ export default function Composer({ url, setUrl, what, setWhat, fields, setFields
           <div className="flex items-center justify-between gap-3 bg-surface border border-line rounded-md px-3 py-2">
             <span className="text-[13px]">Retry attempts</span>
             <select value={options.retries} onChange={(e) => setOption('retries', Number(e.target.value))} className="bg-transparent font-mono text-[13px] outline-none">
-              {[1, 2, 3, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+              {[1, 2, 3, 5].filter((n) => n <= (HOSTED ? CEILINGS.retries : 5)).map((n) => <option key={n} value={n}>{n}</option>)}
             </select>
           </div>
           <div className="flex items-center justify-between gap-3 bg-surface border border-line rounded-md px-3 py-2">
@@ -267,16 +271,17 @@ export default function Composer({ url, setUrl, what, setWhat, fields, setFields
           </div>
           <div className={`flex items-center justify-between gap-3 bg-surface border border-line rounded-md px-3 py-2 ${options.scroll ? '' : 'opacity-50'}`}>
             <span className="text-[13px]">Scrolls</span>
-            <input type="range" min={1} max={20} value={options.maxScrolls} disabled={!options.scroll} onChange={(e) => setOption('maxScrolls', Number(e.target.value))}
+            <input type="range" min={1} max={HOSTED ? CEILINGS.maxScrolls : 20} value={options.maxScrolls} disabled={!options.scroll} onChange={(e) => setOption('maxScrolls', Number(e.target.value))}
               aria-label="Scrolls" className="w-24 accent-[rgb(var(--fg))]" />
             <span className="font-mono text-xs w-5 text-right">{options.maxScrolls}</span>
           </div>
           <div className="flex items-center justify-between gap-3 bg-surface border border-line rounded-md px-3 py-2">
             <span className="text-[13px]" title="Lists that grow in place: press their 'Load more' / 'Show more' button">Press “Load more”</span>
-            <input type="range" min={0} max={10} value={options.loadMore} onChange={(e) => setOption('loadMore', Number(e.target.value))}
+            <input type="range" min={0} max={HOSTED ? CEILINGS.loadMore : 10} value={options.loadMore} onChange={(e) => setOption('loadMore', Number(e.target.value))}
               aria-label="Press Load more" className="w-24 accent-[rgb(var(--fg))]" />
             <span className="font-mono text-xs w-9 text-right">{options.loadMore ? `${options.loadMore}×` : 'off'}</span>
           </div>
+          {!HOSTED && (<>
           <div className="flex items-center justify-between gap-3 bg-surface border border-line rounded-md px-3 py-2">
             <span className="text-[13px]">Show browser window</span>
             <Toggle label="Show browser window" checked={!options.headless} onChange={(v) => setOption('headless', !v)} />
@@ -286,6 +291,7 @@ export default function Composer({ url, setUrl, what, setWhat, fields, setFields
             <Toggle label="Stealth browser (Camoufox)" checked={options.browser === 'camoufox'} onChange={(v) => setOption('browser', v ? 'camoufox' : 'chromium')} />
           </div>
           <ReadMode options={options} setOption={setOption} status={selectorStatus} />
+          </>)}
         </div>
       )}
     </section>

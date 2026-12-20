@@ -5,11 +5,14 @@ import PagePanel from './components/PagePanel';
 import FoundPanel from './components/FoundPanel';
 import HistoryModal from './components/HistoryModal';
 import SettingsModal from './components/SettingsModal';
+import KeyModal from './components/KeyModal';
+import RulesModal from './components/RulesModal';
 import { useScrape } from './lib/useScrape';
 import { useSelectorStatus } from './lib/useSelectorStatus';
 import { parseFields } from './lib/schema';
 import { appTitle } from './lib/brand';
 import { DEFAULT_BACKEND_URL } from './lib/backend';
+import { HOSTED, limitChars, limitOptions } from './lib/hosted';
 
 const LEGACY_DEFAULT_MODEL = 'qwen/qwen3.8-27b';
 
@@ -40,7 +43,7 @@ export default function App() {
   const [what, setWhat] = useState(first.what);
   const [fields, setFields] = useState(() => fieldsOf(first.schema));
   const [useFields, setUseFields] = useState(false);
-  const [options, setOptions] = useState({ retries: 3, expectList: true, scroll: true, maxScrolls: 5, loadMore: 3, maxPages: 1, headless: true, browser: 'chromium', readMode: 'model' });
+  const [options, setOptions] = useState(() => limitOptions({ retries: 3, expectList: true, scroll: true, maxScrolls: 5, loadMore: 3, maxPages: 1, headless: true, browser: 'chromium', readMode: 'model' }));
   const [pane, setPane] = useState('found'); // phones: which panel is showing
   const [focus, setFocus] = useState(null); // record shown on both the page and in the results
   const [flash, setFlash] = useState({ i: null, n: 0 }); // a record clicked in the results: its mark blinks
@@ -50,6 +53,8 @@ export default function App() {
   const [runCount, setRunCount] = useState(0); // every run ever started here, for 'No. 0042'
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [keyAsk, setKeyAsk] = useState(null); // hosted: null, or the reason text (maybe empty) while the key screen is open
+  const [isRulesOpen, setIsRulesOpen] = useState(false);
   const scrape = useScrape();
   const { state } = scrape;
 
@@ -71,9 +76,20 @@ export default function App() {
       if ((saved.version || 0) < 4 && /^https?:\/\/(localhost|127\.0\.0\.1):8000\/?$/.test(saved.backendUrl || '')) {
         saved.backendUrl = saved.backendUrl.replace(':8000', ':8001');
       }
+      // A hosted site has one backend and its own ceilings, whatever an earlier local session saved.
+      if (HOSTED) {
+        saved.backendUrl = DEFAULT_BACKEND_URL;
+        saved.maxChars = limitChars(saved.maxChars);
+      }
       setConfig((prev) => ({ ...prev, ...saved }));
     }
+    if (HOSTED && !saved?.apiKey) setKeyAsk('');
   }, []);
+
+  // The server said the key is missing: go back to the key screen.
+  useEffect(() => {
+    if (HOSTED && state.status === 'error' && state.error?.code === 'key') setKeyAsk(state.error.message);
+  }, [state.status, state.error]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -97,12 +113,17 @@ export default function App() {
     base: config.backendUrl,
     url: url.trim() ? withScheme(url) : '',
     schema: (request || '').trim(),
-    enabled: options.readMode !== 'model' && options.expectList,
+    enabled: !HOSTED && options.readMode !== 'model' && options.expectList,
   });
 
   // A saved request runs with its own values; the form shows them too.
   const run = (from = null) => {
     const src = from || { url, what, fields, useFields, options };
+    if (HOSTED && !config.apiKey) {
+      setKeyAsk('Add your key to run a scrape.');
+      return;
+    }
+    const opts = limitOptions(src.options);
     const schema = buildRequest(src.what, src.fields, src.useFields);
     if (!src.url.trim() || !schema) return;
     const target = withScheme(src.url);
@@ -112,7 +133,7 @@ export default function App() {
     });
     const snapshot = { what: src.what, fields: src.fields, useFields: src.useFields };
     scrape.run(
-      { url: target, schema, ...src.options, backendUrl: config.backendUrl, model: config.model, apiKey: config.apiKey, maxChars: config.maxChars },
+      { url: target, schema, ...opts, backendUrl: HOSTED ? DEFAULT_BACKEND_URL : config.backendUrl, model: config.model, apiKey: config.apiKey, maxChars: limitChars(config.maxChars) },
       {
         onDone: (result) => {
           const entry = {
@@ -157,7 +178,7 @@ export default function App() {
     setWhat(entry.what);
     setFields(entry.fields);
     setUseFields(entry.useFields);
-    setOptions((o) => ({ ...o, ...entry.options }));
+    setOptions((o) => limitOptions({ ...o, ...entry.options }));
     setIsHistoryOpen(false);
     if (andRun) run({ ...entry, options: { ...options, ...entry.options } });
     else requestAnimationFrame(() => document.querySelector('[aria-label="What to extract"]')?.focus());
@@ -202,6 +223,7 @@ export default function App() {
         onOpenHistory={() => setIsHistoryOpen(true)}
         historyCount={history.length}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenRules={HOSTED ? () => setIsRulesOpen(true) : null}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />
@@ -283,6 +305,23 @@ export default function App() {
           }
         }}
       />
+      {HOSTED && (
+        <>
+          <KeyModal
+            isOpen={keyAsk !== null}
+            reason={keyAsk || ''}
+            onClose={() => setKeyAsk(null)}
+            onOpenRules={() => setIsRulesOpen(true)}
+            onSave={(apiKey) => {
+              const next = { ...config, apiKey };
+              setConfig(next);
+              saveJson('ai_scraper_config', { ...next, version: 4 });
+              setKeyAsk(null);
+            }}
+          />
+          <RulesModal isOpen={isRulesOpen} onClose={() => setIsRulesOpen(false)} />
+        </>
+      )}
       <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} config={config} onSave={(next) => { setConfig(next); saveJson('ai_scraper_config', { ...next, version: 4 }); }} />
     </div>
   );

@@ -1,9 +1,9 @@
 import React, { useRef } from 'react';
-import { History, Moon, Settings, Sun } from 'lucide-react';
+import { BookOpen, History, Moon, Settings, Sun } from 'lucide-react';
 import { motion } from '../lib/motion';
 import { APP_NAME } from '../lib/brand';
 
-export default function Header({ runNumber, onHome, onOpenHistory, historyCount, onOpenSettings, theme, onToggleTheme }) {
+export default function Header({ runNumber, onHome, onOpenHistory, historyCount, onOpenSettings, onOpenRules = null, theme, onToggleTheme }) {
   const iconRef = useRef(null);
   const toggleTheme = () => {
     motion(iconRef.current, { rotate: [0, 180], scale: [0.6, 1], duration: 500, ease: 'outBack(1.6)' });
@@ -31,6 +31,12 @@ export default function Header({ runNumber, onHome, onOpenHistory, historyCount,
           <span ref={iconRef} className="inline-flex">{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}</span>
           <span className="hidden md:inline">Theme</span>
         </button>
+        {onOpenRules && (
+          <button onClick={onOpenRules} className="btn-ghost" title="Rules of use">
+            <BookOpen size={17} />
+            <span className="hidden md:inline">Rules</span>
+          </button>
+        )}
         <button onClick={onOpenSettings} className="btn-ghost" title="Settings">
           <Settings size={17} />
           <span className="hidden md:inline">Settings</span>
