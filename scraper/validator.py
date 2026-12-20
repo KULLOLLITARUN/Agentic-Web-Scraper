@@ -13,6 +13,19 @@ class ValidationError(Exception):
     """Raised when an LLM response fails structural or content validation."""
 
 
+class EmptyResultError(ValidationError):
+    """Raised when the reply has no usable items.
+
+    ``nothing_found`` is True when the model returned an empty list, meaning it
+    saw nothing that matches; asking again won't change that. It is False for
+    records with nothing in them, which are worth asking for again.
+    """
+
+    def __init__(self, message: str, nothing_found: bool) -> None:
+        super().__init__(message)
+        self.nothing_found = nothing_found
+
+
 class SchemaMismatchError(ValidationError):
     """Raised when valid JSON doesn't match the fields the user described.
 
@@ -332,10 +345,11 @@ class Validator:
         """
         filtered = [item for item in items if not _is_blank(item)]
         if not filtered:
-            raise ValidationError(
+            raise EmptyResultError(
                 "All extracted items were empty. The AI found no data. "
                 "Check your schema description or the website may require "
-                "JavaScript rendering."
+                "JavaScript rendering.",
+                nothing_found=not items,
             )
         return filtered
 

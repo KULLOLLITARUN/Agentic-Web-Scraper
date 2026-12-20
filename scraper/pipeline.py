@@ -14,12 +14,13 @@ from scraper.navigator import Navigator
 from scraper.distiller import Distiller, wanted_attributes
 from scraper.brain import Brain, InputTooLargeError, PROMPT_VERSION, SYSTEM_PROMPT
 from scraper.cache import ExtractionCache
+from scraper.challenge import HUMAN_CHECK_HINT, HUMAN_CHECK_MESSAGE, human_check_in_text, is_human_check_page
 from scraper.chunking import CHUNK_CHARS, OVERLAP_CHARS, merge_items, rest_after, split_text
 from scraper.locate import locate_records
 from scraper.pagination import find_next_page, page_fingerprint
 from scraper.robots import RobotsChecker
 from scraper.validator import (
-    SchemaMismatchError, Validator, ValidationError, fully_typed_fields, parse_schema_fields,
+    EmptyResultError, SchemaMismatchError, Validator, ValidationError, fully_typed_fields, parse_schema_fields,
 )
 from scraper.wrapper import (
     SPOT_CHECK_AGREEMENT, SPOT_CHECK_EVERY, Wrapper, WrapperStore, agreement,
@@ -232,6 +233,7 @@ class ScraperPipeline:
         page_counts: list[int] = []
         repeats = 0  # "next" pages in a row that showed what an earlier page showed
         self._seen_pages = set()
+        self._human_check_text = False
 
         async with Navigator(headless=headless, browser=browser) as nav:
             while page_url and pages_scraped < max_pages:
@@ -385,6 +387,11 @@ class ScraperPipeline:
             self._distiller.distill, raw_html, url, markdown=self._markdown, **wanted_attributes(schema_description)
         )
         logger.info("       %d chars after distillation", len(cleaned))
+
+        # A human check is not content: say so instead of asking the model about it.
+        if is_human_check_page(raw_html, cleaned):
+            raise RuntimeError(HUMAN_CHECK_MESSAGE)
+        self._human_check_text = human_check_in_text(cleaned)
 
         warnings: list[str] = []
         if self._distiller.truncated:
@@ -758,6 +765,10 @@ class ScraperPipeline:
                 )
                 logger.info("[5/5] ✓ Data validated and extracted successfully.")
             except ValidationError as e:
+                if isinstance(e, EmptyResultError) and e.nothing_found and part is None:
+                    # The model says the text has nothing that matches. The same text gives
+                    # the same answer, so more attempts only spend tokens.
+                    raise RuntimeError(self._nothing_found_message()) from e
                 if isinstance(e, SchemaMismatchError) and attempt + 1 == self.max_retries:
                     # Out of retries but the data is usable: keep it and say what's off.
                     shown = "; ".join(e.problems[:3])
@@ -781,6 +792,14 @@ class ScraperPipeline:
             f"Failed to extract valid data after {self.max_retries} attempts. "
             f"Last error: {last_error}"
         )
+
+    def _nothing_found_message(self) -> str:
+        message = (
+            "The AI read the page text and found nothing that matches your request. This page may not "
+            "list what you asked for. Try a page that does, such as a category, tag or search page on "
+            "the site (if its rules allow it), or describe the data in other words."
+        )
+        return message + (HUMAN_CHECK_HINT if getattr(self, "_human_check_text", False) else "")
 
     def _check_reply(self, data: Any, warnings: list[str]) -> None:
         """Warn about a reply from a fallback model or one that was cut off."""

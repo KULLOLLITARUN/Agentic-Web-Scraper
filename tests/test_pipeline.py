@@ -72,6 +72,54 @@ def test_a_reply_of_records_with_nothing_in_them_is_asked_again():
     assert len(retries) == 1 and "empty" in retries[0]["error"].lower()
 
 
+def test_an_empty_list_is_not_asked_again_and_the_message_is_honest():
+    brain_calls = []
+    p = ScraperPipeline(max_retries=3, api_key="test-key")
+    p._brain = FakeBrain(["[]", "[]", "[]"])
+    original = p._brain.extract
+
+    async def counting(**kw):
+        brain_calls.append(1)
+        return await original(**kw)
+
+    p._brain.extract = counting
+
+    with pytest.raises(RuntimeError) as info:
+        asyncio.run(p.run("https://example.com", "name (string)"))
+
+    assert len(brain_calls) == 1
+    message = str(info.value)
+    assert "found nothing that matches your request" in message
+    assert "category, tag or search page" in message
+    assert "JavaScript" not in message and "human check" not in message
+
+
+def test_an_empty_list_on_a_page_that_mentions_a_check_says_so(monkeypatch):
+    page = "<main>" + "<p>Real text here.</p>" * 120 + "<p>Select all images with buses</p></main>"
+
+    async def fetch(self, url, **_):
+        return page
+
+    monkeypatch.setattr(FakeNavigator, "fetch", fetch)
+    p = ScraperPipeline(api_key="test-key")
+    p._brain = FakeBrain(["[]"])
+
+    with pytest.raises(RuntimeError, match="human check"):
+        asyncio.run(p.run("https://example.com", "name (string)"))
+
+
+def test_a_human_check_page_stops_before_the_model(monkeypatch):
+    async def fetch(self, url, **_):
+        return "<main><h1>Verify you are human</h1><p>Select all images with motorcycles</p></main>"
+
+    monkeypatch.setattr(FakeNavigator, "fetch", fetch)
+    p = ScraperPipeline(api_key="test-key")
+    p._brain = FakeBrain([])  # a model call would raise IndexError
+
+    with pytest.raises(RuntimeError, match="human check .* can't pass"):
+        asyncio.run(p.run("https://example.com", "name (string)"))
+
+
 def test_emits_retry_with_reason_then_succeeds():
     result, events, _ = run(["not json", '[{"name": "Item one"}]'])
 
