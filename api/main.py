@@ -18,7 +18,7 @@ from datetime import datetime
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -34,6 +34,8 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv()
 
 from scraper.pipeline import ScraperPipeline  # noqa: E402
+from scraper.public import is_public  # noqa: E402
+from scraper.robots import RobotsDisallowed  # noqa: E402
 from scraper.wrapper import WrapperStore  # noqa: E402
 
 import groq  # noqa: E402
@@ -57,6 +59,10 @@ def public_error(error: Exception) -> str:
         return "Couldn't reach the AI service. Check the internet connection and try again."
     if isinstance(error, groq.APIError):
         return "The AI service returned an error. Try again in a moment."
+    if is_public() and not isinstance(error, (RuntimeError, ValueError, RobotsDisallowed)):
+        # Browser and library errors carry file paths and call logs; visitors get plain words.
+        return ("The page could not be read. The site may be down or blocking automated visitors, "
+                "or the address may be wrong.")
     message = _ORG_RE.sub("", str(error))
     return _MODEL_ID_RE.sub("the AI model", message)
 
@@ -85,14 +91,34 @@ LOCAL_ORIGIN_REGEX = r"https?://(localhost|127\.0\.0\.1)(:\d+)?"
 
 
 def allowed_origins() -> list[str]:
+    """Sites from CORS_ORIGINS. On a public server only https ones count."""
     raw = os.environ.get("CORS_ORIGINS", "")
-    return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+    origins = [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+    if is_public():
+        origins = [origin for origin in origins if origin.lower().startswith("https://")]
+    return origins
 
+
+def origin_regex() -> str | None:
+    """Local pages may call a local server; a public one answers only its own site."""
+    return None if is_public() else LOCAL_ORIGIN_REGEX
+
+
+if is_public():
+    if not allowed_origins():
+        logging.getLogger(__name__).warning(
+            "MARKPULL_PUBLIC is on but CORS_ORIGINS has no https address: no website can call this server."
+        )
+    if os.environ.get("GROQ_API_KEY"):
+        logging.getLogger(__name__).warning(
+            "MARKPULL_PUBLIC is on and GROQ_API_KEY is set. It is never used for visitors' requests "
+            "(they must bring their own key); remove it from this server."
+        )
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins(),
-    allow_origin_regex=LOCAL_ORIGIN_REGEX,
+    allow_origin_regex=origin_regex(),
     allow_credentials=False,  # the frontend sends no cookies
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
@@ -227,6 +253,28 @@ class ScrapeResponse(BaseModel):
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
+def apply_public_rules(request: ScrapeRequest) -> None:
+    """On a public server, hold a request to the rules of the site (see MARKPULL_PUBLIC).
+
+    Refuses what can't be allowed and forces what must not be a visitor's choice.
+    Does nothing on a local server.
+    """
+    if not is_public():
+        return
+    if not (request.api_key or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Add your own AI service key to use this site. It stays in your browser and is sent only with your requests.",
+        )
+    if (request.read_mode or ("hybrid" if request.learn_selectors else "model")) != "model":
+        raise HTTPException(
+            status_code=400,
+            detail="Saved selectors aren't available on this site. Use the model read mode.",
+        )
+    request.headless = True  # a visible browser window would open on the server
+    request.respect_robots = True  # a visitor can't switch off a site's own rules
+
+
 @app.get("/", summary="Root health check")
 async def root() -> dict:
     """Return a simple status message confirming the API is live."""
@@ -264,6 +312,8 @@ class SelectorStatus(BaseModel):
 @app.post("/selectors/status", response_model=SelectorStatus, summary="Are selectors saved for this site and these fields?")
 async def selector_status(request: SelectorStatusRequest) -> SelectorStatus:
     """Used by the app to tell whether 'Saved selectors only' can run."""
+    if is_public():  # the store belongs to the server, not to one visitor
+        return SelectorStatus(saved=False)
     store = None
     try:
         store = WrapperStore()
@@ -310,6 +360,7 @@ async def scrape(request: ScrapeRequest) -> ScrapeResponse:
         The extracted data together with metadata such as item count and
         elapsed time.
     """
+    apply_public_rules(request)
     start = time.time()
     try:
         return await _run_scrape(_build_pipeline(request), request, start)
@@ -347,6 +398,7 @@ async def scrape_stream(request: ScrapeRequest) -> StreamingResponse:
 
     Closing the connection cancels the scrape.
     """
+    apply_public_rules(request)
     queue: asyncio.Queue[dict | None] = asyncio.Queue()
 
     async def worker() -> None:
