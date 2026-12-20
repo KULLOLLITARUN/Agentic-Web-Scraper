@@ -166,7 +166,7 @@ function suggestions(step, message) {
   if (m.includes('/scrape/stream') || m.includes('failed to fetch') || m.includes('networkerror')) {
     tips.push(HOSTED ? "Couldn't reach the server. Check your connection and try again in a moment." : 'Is the backend running? Start it with start.bat, or check the backend URL in Settings.');
   }
-  if (m.includes('api key') || m.includes('401') || m.includes('authentication')) {
+  if (m.includes('api key') || m.includes('your key') || m.includes('401') || m.includes('authentication')) {
     tips.push(HOSTED ? 'Check your AI service key in Settings.' : 'Check the API key in .env, or paste one in Settings.');
   }
   if (m.includes('rate limit') || m.includes('usage limit') || m.includes('429') || m.includes('tokens per')) tips.push('The usage limit was reached. Wait a minute (the daily limit resets over the day).');
