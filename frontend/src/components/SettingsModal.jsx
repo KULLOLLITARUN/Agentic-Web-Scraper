@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import Modal from './Modal';
 import { DEFAULT_BACKEND_URL } from '../lib/backend';
+import { CEILINGS, HOSTED } from '../lib/hosted';
+
+const MAX_CHARS = HOSTED ? CEILINGS.maxChars : 200000;
 
 const DEFAULTS = {
   apiKey: '',
   model: '',
   backendUrl: DEFAULT_BACKEND_URL,
-  maxChars: 40000,
+  maxChars: HOSTED ? Math.min(40000, CEILINGS.maxChars) : 40000,
 };
 
 // Keep in sync with MODELS in scraper/brain.py.
@@ -40,7 +43,7 @@ export default function SettingsModal({ isOpen, onClose, config = {}, onSave }) 
   const handleSubmit = (e) => {
     e.preventDefault();
     const chars = Number.parseInt(form.maxChars, 10) || DEFAULTS.maxChars;
-    onSave({ ...form, maxChars: Math.min(200000, Math.max(1000, chars)) });
+    onSave({ ...form, maxChars: Math.min(MAX_CHARS, Math.max(1000, chars)) });
     onClose();
   };
 
@@ -70,9 +73,11 @@ export default function SettingsModal({ isOpen, onClose, config = {}, onSave }) 
       }
     >
       <form id="settings-form" onSubmit={handleSubmit} className="p-5 flex flex-col gap-4">
-        <Field label="Backend URL" hint="Where the FastAPI server is running.">
-          <input className="field font-mono text-[13px]" value={form.backendUrl} onChange={set('backendUrl')} />
-        </Field>
+        {!HOSTED && (
+          <Field label="Backend URL" hint="Where the FastAPI server is running.">
+            <input className="field font-mono text-[13px]" value={form.backendUrl} onChange={set('backendUrl')} />
+          </Field>
+        )}
         <Field label="AI quality" hint="Used first; if it is busy, another one answers instead.">
           <select className="field" value={form.model} onChange={set('model')}>
             <option value="">Automatic (recommended)</option>
@@ -84,11 +89,14 @@ export default function SettingsModal({ isOpen, onClose, config = {}, onSave }) 
             {form.model && !MODELS.some((m) => m.id === form.model) && <option value={form.model}>Custom</option>}
           </select>
         </Field>
-        <Field label="API key" hint="Optional. Leave blank to use the server's .env key.">
+        <Field
+          label={HOSTED ? 'AI service key' : 'API key'}
+          hint={HOSTED ? 'Stays in this browser and is sent only with your requests.' : "Optional. Leave blank to use the server's .env key."}
+        >
           <input type="password" className="field" placeholder="••••••••" value={form.apiKey} onChange={set('apiKey')} />
         </Field>
-        <Field label="Max page text (characters)" hint="Long pages are read in parts of 12,000 characters; text beyond this total is cut off. Higher catches more items on long pages but takes longer (about 25,000 characters a minute on the free plan).">
-          <input type="number" min={1000} max={200000} step={1000} className="field" value={form.maxChars} onChange={set('maxChars')} />
+        <Field label="Max page text (characters)" hint={`Long pages are read in parts of 12,000 characters; text beyond this total is cut off. Higher catches more items on long pages but takes longer (about 25,000 characters a minute on the free plan).${HOSTED ? ` This site allows up to ${CEILINGS.maxChars.toLocaleString()}.` : ''}`}>
+          <input type="number" min={1000} max={MAX_CHARS} step={1000} className="field" value={form.maxChars} onChange={set('maxChars')} />
         </Field>
       </form>
     </Modal>

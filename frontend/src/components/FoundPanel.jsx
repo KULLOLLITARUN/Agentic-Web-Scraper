@@ -5,6 +5,7 @@ import { columnsOf, downloadCsv, downloadJson, downloadXlsx, fillRate, toRows } 
 import { groupNotes } from '../lib/notes';
 import { nextSort, view as viewRows } from '../lib/view';
 import { STEPS } from '../lib/useScrape';
+import { HOSTED } from '../lib/hosted';
 import { NumberTicker } from './ui';
 import { PRESETS } from './Composer';
 
@@ -162,12 +163,18 @@ function suggestions(step, message) {
     ];
   }
   const tips = [];
-  if (m.includes('/scrape/stream') || m.includes('failed to fetch') || m.includes('networkerror')) tips.push('Is the backend running? Start it with start.bat, or check the backend URL in Settings.');
-  if (m.includes('api key') || m.includes('401') || m.includes('authentication')) tips.push('Check the API key in .env, or paste one in Settings.');
+  if (m.includes('/scrape/stream') || m.includes('failed to fetch') || m.includes('networkerror')) {
+    tips.push(HOSTED ? "Couldn't reach the server. Check your connection and try again in a moment." : 'Is the backend running? Start it with start.bat, or check the backend URL in Settings.');
+  }
+  if (m.includes('api key') || m.includes('401') || m.includes('authentication')) {
+    tips.push(HOSTED ? 'Check your AI service key in Settings.' : 'Check the API key in .env, or paste one in Settings.');
+  }
   if (m.includes('rate limit') || m.includes('usage limit') || m.includes('429') || m.includes('tokens per')) tips.push('The usage limit was reached. Wait a minute (the daily limit resets over the day).');
-  if (step === 'fetch') {
+  const waiting = /too many requests|server is busy/.test(m);
+  if (waiting) tips.push('Wait the time shown, then press Try again.');
+  if (step === 'fetch' && !waiting) {
     tips.push('Open the link in your browser to check it exists.');
-    tips.push('Sites that block bots: turn on “show browser window” in advanced.');
+    if (!HOSTED) tips.push('Sites that block bots: turn on “show browser window” in advanced.');
   }
   if (step === 'validate' || m.includes('no items')) tips.push('Describe what you want more plainly, or define the fields with types.');
   if (!tips.length) tips.push('Temporary errors often go away on a second run.');
@@ -403,6 +410,9 @@ export default function FoundPanel({ state, onRerun, onOpenSettings, onPickExamp
   if (status === 'running') {
     return (
       <>
+        {state.queued != null && (
+          <p role="status" className="m-0 mb-2 text-sm text-muted">Waiting for a free slot: {state.queued} in line.</p>
+        )}
         <Count value={total} word="so far" />
         <Progress state={state} />
       </>

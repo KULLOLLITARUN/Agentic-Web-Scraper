@@ -1,6 +1,7 @@
 import { useCallback, useReducer, useRef } from 'react';
 import { readNdjson } from './ndjson';
 import { DEFAULT_BACKEND_URL } from './backend';
+import { isKeyMissing, seconds } from './hosted';
 
 export const STEPS = ['fetch', 'distill', 'infer', 'validate'];
 
@@ -18,8 +19,9 @@ const initial = {
   logs: [], // { t, kind, msg }, oldest first
   shots: {}, // page number -> { image, width, height }
   marks: {}, // page number -> [{ i, x, y, w, h }]: where each record is on that page's screenshot
+  queued: null, // place in line on a busy public server, else null
   result: null, // { data, items, pages, elapsed }
-  error: null, // { message, step, elapsed }
+  error: null, // { message, step, elapsed, code }
 };
 
 const since = (state) => (state.startedAt ? (performance.now() - state.startedAt) / 1000 : 0);
@@ -49,7 +51,7 @@ function reducer(state, action) {
       const e = action.event;
       const page = state.current.page || 1;
       if (e.type === 'step') {
-        let next = { ...state, step: e.step === 'done' ? state.step : e.step };
+        let next = { ...state, queued: null, step: e.step === 'done' ? state.step : e.step };
         if (e.step === 'fetch') {
           const n = e.page || 1;
           const now = performance.now();
@@ -73,6 +75,9 @@ function reducer(state, action) {
           next.logs = log(state, 'ai', `Extracting ${where}${e.text_chars.toLocaleString()} chars of text${retry}`);
         }
         return next;
+      }
+      if (e.type === 'queued') {
+        return { ...state, queued: e.position, logs: log(state, 'fetch', `Waiting for a free slot · ${e.position} in line`) };
       }
       if (e.type === 'loaded_more') {
         return { ...state, logs: log(state, 'fetch', `Pressed “Load more” ${e.presses} ${e.presses === 1 ? 'time' : 'times'} on page ${e.page}`) };
@@ -159,7 +164,7 @@ function reducer(state, action) {
       return {
         ...state,
         status: 'error',
-        error: { message: action.message, step: action.step, elapsed: since(state) },
+        error: { message: action.message, step: action.step, elapsed: since(state), code: action.code || null },
         logs: log(state, 'error', action.message),
       };
 
@@ -225,7 +230,14 @@ export function useScrape() {
         let message = `Server returned HTTP ${response.status}`;
         if (typeof body.detail === 'string') message = body.detail;
         else if (Array.isArray(body.detail)) message = body.detail.map((d) => d.msg || d.message || JSON.stringify(d)).join('; ');
-        throw new Error(message);
+        const wait = Number.parseInt(response.headers.get('Retry-After'), 10);
+        if ((response.status === 429 || response.status === 503) && wait > 0) {
+          // The server's own words already say when to come back; make sure the number is there.
+          if (!/\d/.test(message)) message = `${message} Try again in ${seconds(wait)}.`;
+        }
+        const err = new Error(message);
+        if (isKeyMissing(response.status, message)) err.code = 'key';
+        throw err;
       }
 
       let final = null;
@@ -263,7 +275,7 @@ export function useScrape() {
         return;
       }
       const failed = err.step || stepRef.current;
-      dispatch({ type: 'error', message: err.message || 'Scrape failed.', step: STEPS.includes(failed) ? failed : 'fetch' });
+      dispatch({ type: 'error', message: err.message || 'Scrape failed.', code: err.code, step: STEPS.includes(failed) ? failed : 'fetch' });
     }
   }, []);
 
