@@ -1,21 +1,22 @@
 import { useEffect, useState } from 'react';
-import { DEFAULT_BACKEND_URL } from './backend';
+import { DEFAULT_BACKEND_URL } from './backend.js';
+
+const DELAY = 400; // ms after the last keystroke
+const NO_ANSWER = { question: null, info: null, failed: false };
 
 /**
  * Whether selectors are saved for this site and request, asked of the backend
- * a moment after the url or fields stop changing. `info` is null until known.
- * Only asks while `enabled` (a mode that uses saved selectors is chosen).
+ * a moment after the url or fields stop changing. Only asks while `enabled` (a
+ * mode that uses saved selectors is chosen). `state` is idle, loading, ready
+ * or error; `info` is the backend's answer once ready.
  */
 export function useSelectorStatus({ base, url, schema, enabled }) {
-  const [state, setState] = useState({ state: 'idle', info: null });
+  const [answer, setAnswer] = useState(NO_ANSWER);
+  const question = enabled && url && schema ? JSON.stringify([base, url, schema]) : null;
 
   useEffect(() => {
-    if (!enabled || !url || !schema) {
-      setState({ state: 'idle', info: null });
-      return undefined;
-    }
+    if (!question) return undefined;
     const controller = new AbortController();
-    setState((s) => ({ state: 'loading', info: s.info }));
     const timer = setTimeout(async () => {
       try {
         const response = await fetch(`${(base || DEFAULT_BACKEND_URL).replace(/\/$/, '')}/selectors/status`, {
@@ -25,16 +26,18 @@ export function useSelectorStatus({ base, url, schema, enabled }) {
           body: JSON.stringify({ url, schema_description: schema }),
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        setState({ state: 'ready', info: await response.json() });
+        setAnswer({ question, info: await response.json(), failed: false });
       } catch (err) {
-        if (err.name !== 'AbortError') setState({ state: 'error', info: null });
+        if (err.name !== 'AbortError') setAnswer({ question, info: null, failed: true });
       }
-    }, 400);
+    }, DELAY);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [base, url, schema, enabled]);
+  }, [question, base, url, schema]);
 
-  return state;
+  if (!question) return { state: 'idle', info: null };
+  if (answer.question !== question) return { state: 'loading', info: null }; // an answer about something else
+  return { state: answer.failed ? 'error' : 'ready', info: answer.info };
 }

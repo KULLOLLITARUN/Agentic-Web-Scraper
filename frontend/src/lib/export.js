@@ -1,4 +1,5 @@
-import { buildXlsx } from './xlsx';
+import { isEmpty } from './records.js';
+import { buildXlsx } from './xlsx.js';
 
 function download(filename, content, type) {
   const blob = new Blob([content], { type });
@@ -27,25 +28,28 @@ export function columnsOf(rows) {
   return [...seen];
 }
 
-export function downloadCsv(data) {
-  const rows = toRows(data);
-  if (!rows.length) return;
+/** Rows as objects: a list of plain values becomes one "value" column. */
+const asRecords = (rows) => (rows.every((r) => r && typeof r === 'object' && !Array.isArray(r)) ? rows : rows.map((value) => ({ value })));
+
+function csvCell(v) {
+  const text = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+export function toCsv(data) {
+  const rows = asRecords(toRows(data));
   const cols = columnsOf(rows);
-  const cell = (v) => {
-    const text = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
-    return `"${text.replace(/"/g, '""')}"`;
-  };
-  const csv = [cols.map(cell).join(','), ...rows.map((r) => cols.map((c) => cell(r?.[c])).join(','))].join('\n');
-  download(`scrape-${stamp()}.csv`, csv, 'text/csv;charset=utf-8');
+  return [cols, ...rows.map((r) => cols.map((c) => r[c]))].map((line) => line.map(csvCell).join(',')).join('\n');
+}
+
+export function downloadCsv(data) {
+  if (toRows(data).length) download(`scrape-${stamp()}.csv`, toCsv(data), 'text/csv;charset=utf-8');
 }
 
 export function downloadXlsx(data) {
-  const rows = toRows(data);
+  const rows = asRecords(toRows(data));
   if (!rows.length) return;
-  // A list of plain values (not objects) becomes one "value" column.
-  const objects = rows.every((r) => r && typeof r === 'object' && !Array.isArray(r));
-  const sheetRows = objects ? rows : rows.map((value) => ({ value }));
-  download(`scrape-${stamp()}.xlsx`, buildXlsx(sheetRows, columnsOf(sheetRows)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  download(`scrape-${stamp()}.xlsx`, buildXlsx(rows, columnsOf(rows)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 
 export function downloadJson(data) {
@@ -57,10 +61,6 @@ export function fillRate(data) {
   const rows = toRows(data);
   const cols = columnsOf(rows);
   if (!rows.length || !cols.length) return null;
-  let filled = 0;
-  for (const row of rows) for (const c of cols) {
-    const v = row?.[c];
-    if (v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && v.length === 0)) filled += 1;
-  }
+  const filled = rows.reduce((sum, row) => sum + cols.filter((c) => !isEmpty(row?.[c])).length, 0);
   return filled / (rows.length * cols.length);
 }

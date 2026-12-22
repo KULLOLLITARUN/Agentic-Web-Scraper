@@ -2,7 +2,8 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Theme tokens (RGB channels so Tailwind opacity modifiers work). */
+/* Theme tokens (RGB channels so Tailwind opacity modifiers work). Every text
+   colour keeps 4.5:1 against bg, surface and subtle in both themes. */
 :root {
   color-scheme: light;
   --bg: 243 244 240;
@@ -12,14 +13,11 @@
   --line2: 195 200 211;
   --fg: 20 33 61;
   --muted: 75 86 115;
-  --faint: 133 142 164;
-  --accent: 20 33 61;
-  --accent-fg: 243 244 240;
+  --faint: 94 104 130;
   --hl: 255 225 77;
   --pencil: 200 36 58;
   --ok: 43 122 72;
-  --warn: 168 106 0;
-  --bad: 200 36 58;
+  --warn: 146 90 0;
 }
 
 .dark {
@@ -31,68 +29,60 @@
   --line2: 52 67 106;
   --fg: 232 236 244;
   --muted: 166 176 199;
-  --faint: 108 120 147;
-  --accent: 232 236 244;
-  --accent-fg: 14 21 37;
+  --faint: 136 148 176;
   --hl: 255 214 10;
   --pencil: 255 111 120;
   --ok: 99 208 143;
   --warn: 230 180 80;
-  --bad: 255 111 120;
 }
 
 @layer base {
   body {
     @apply bg-bg text-fg font-sans antialiased;
-    transition: background-color 0.3s ease, color 0.3s ease;
   }
   ::selection {
-    @apply bg-accent/25;
+    background: rgb(var(--hl) / 0.6);
+    color: rgb(20 33 61);
+  }
+  :focus-visible {
+    outline: 2px solid rgb(var(--fg));
+    outline-offset: 2px;
   }
 }
 
 @layer components {
-  .card {
-    @apply bg-surface border border-line rounded-md;
-  }
   .field {
-    @apply w-full bg-surface border border-line rounded-md px-3 py-2 text-sm text-fg
-      placeholder:text-faint outline-none transition-[border-color,box-shadow]
-      focus:border-fg/60 focus:ring-2 focus:ring-fg/10;
+    @apply w-full bg-surface border border-line2 rounded-md px-3 py-2 text-sm text-fg placeholder:text-faint
+      transition-colors focus:border-fg;
   }
-  .label {
-    @apply text-xs font-medium text-muted;
+  /* The two blanks of the sentence: a line to write on, washed with the highlighter while in use. */
+  .blank {
+    @apply min-w-0 border-0 border-b-2 border-fg bg-transparent px-0.5 pb-0.5 rounded-none outline-none
+      transition-colors placeholder:text-faint focus:border-pencil focus:bg-hl/25
+      disabled:border-dashed disabled:text-muted dark:focus:bg-hl/10;
   }
-  .eyebrow {
-    @apply text-[13px] font-semibold text-muted;
+  .option {
+    @apply flex items-center justify-between gap-3 bg-surface border border-line rounded-md px-3 py-2 text-[13px];
+  }
+  .link {
+    @apply underline underline-offset-[3px] decoration-line2 hover:decoration-fg transition-colors;
   }
   .btn-ghost {
     @apply inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-md text-sm text-muted
       hover:text-fg hover:bg-subtle transition-colors disabled:opacity-40 disabled:pointer-events-none;
   }
   .btn-outline {
-    @apply inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-md text-sm font-medium
-      border border-line bg-surface text-fg hover:bg-subtle transition-colors
+    @apply inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-md text-sm font-medium whitespace-nowrap
+      border border-line2 bg-surface text-fg hover:border-fg transition-colors
       disabled:opacity-40 disabled:pointer-events-none;
   }
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 h-9 px-4 rounded-md text-sm font-medium
-      bg-accent text-accent-fg border border-accent transition-[background-color,transform]
-      hover:bg-accent/90 active:translate-y-px disabled:opacity-50 disabled:pointer-events-none;
+    @apply inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-md text-sm font-medium whitespace-nowrap
+      bg-fg text-bg border border-fg transition-[background-color,transform]
+      hover:bg-fg/90 active:translate-y-px disabled:opacity-40 disabled:pointer-events-none;
   }
-  .chip {
-    @apply inline-flex items-center gap-1.5 rounded bg-surface border border-line text-[13px];
-  }
-  .type-tag {
-    @apply font-mono text-[11px] px-1.5 py-px rounded-sm;
-  }
-  .kbd {
-    @apply inline-flex items-center rounded border border-current px-1.5 text-[10px] font-mono opacity-70;
-  }
-}
 
-@layer utilities {
-  /* A marker stroke behind text (logo, the record count). */
+  /* The logo's highlighter stroke. On dark paper the word on it is written in ink. */
   .marker {
     position: relative;
     z-index: 0;
@@ -100,28 +90,153 @@
   .marker::before {
     content: '';
     position: absolute;
-    left: -4px;
-    right: -6px;
-    top: 52%;
-    height: 44%;
+    inset: 52% -6px 4% -4px;
     background: rgb(var(--hl));
     z-index: -1;
     transform: skew(-12deg) rotate(-2deg);
     border-radius: 2px 7px 3px 9px;
   }
+  .dark .marker {
+    color: rgb(var(--bg));
+  }
+  .dark .marker::before {
+    inset: 6% -6px 0 -5px;
+  }
 }
 
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+/* ── Movement ─────────────────────────────────────────────────────────────── */
+
+/* A dialog rises in and fades out; both ends are animated without a script. */
+.dialog {
+  opacity: 0;
+  transform: translateY(10px) scale(0.98);
+  transition: opacity 0.18s ease-out, transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.1), overlay 0.22s allow-discrete, display 0.22s allow-discrete;
 }
-::-webkit-scrollbar-track {
-  background: transparent;
+.dialog::backdrop {
+  background: rgb(8 12 22 / 0.5);
+  opacity: 0;
+  transition: opacity 0.18s ease-out, overlay 0.22s allow-discrete, display 0.22s allow-discrete;
 }
-::-webkit-scrollbar-thumb {
-  background: rgb(var(--line));
-  border-radius: 8px;
+.dialog[open],
+.dialog[open]::backdrop {
+  opacity: 1;
+  transform: none;
 }
-::-webkit-scrollbar-thumb:hover {
-  background: rgb(var(--faint));
+@starting-style {
+  .dialog[open] {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  .dialog[open]::backdrop {
+    opacity: 0;
+  }
+}
+html:has(dialog[open]) {
+  overflow: hidden;
+}
+
+/* Opens to its content's height. */
+.fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition: grid-template-rows 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s, visibility 0.28s;
+}
+.fold > * {
+  min-height: 0;
+  overflow: hidden;
+  margin-inline: -4px; /* room for focus rings */
+  padding-inline: 4px;
+}
+.fold[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+}
+
+/* Rows and cards come in one after another; --i is the place in line. */
+.rise {
+  animation: rise 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  animation-delay: calc(min(var(--i, 0), 20) * 22ms);
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* The page picture comes up like a print, top first. */
+.develop {
+  animation: develop 0.6s cubic-bezier(0.3, 0.7, 0.2, 1) backwards;
+}
+@keyframes develop {
+  from {
+    clip-path: inset(0 0 100% 0);
+    opacity: 0.4;
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+
+/* An example was picked: the highlighter runs over the blanks it filled. */
+.swept {
+  background: linear-gradient(rgb(var(--hl) / 0.7), rgb(var(--hl) / 0.7)) no-repeat 0 100% / 0% 55%;
+  animation: sweep 0.9s cubic-bezier(0.3, 0.7, 0.2, 1);
+}
+@keyframes sweep {
+  45% {
+    background-size: 100% 55%;
+    background-position: 0 100%;
+  }
+  55% {
+    background-size: 100% 55%;
+    background-position: 100% 100%;
+  }
+  100% {
+    background-size: 0% 55%;
+    background-position: 100% 100%;
+  }
+}
+
+/* Changing the theme: the new one is drawn over the old with one slanted stroke. */
+.wiping,
+.wiping * {
+  transition: none !important;
+}
+.wiping::view-transition-old(root) {
+  animation: none;
+}
+.wiping::view-transition-new(root) {
+  animation: wipe 0.55s cubic-bezier(0.6, 0, 0.2, 1);
+}
+@keyframes wipe {
+  from {
+    clip-path: polygon(-12% 0, 0% 0, -12% 100%, -12% 100%);
+  }
+  to {
+    clip-path: polygon(-12% 0, 112% 0, 100% 100%, -12% 100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ── Scrollbars ───────────────────────────────────────────────────────────── */
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--line2)) transparent;
 }

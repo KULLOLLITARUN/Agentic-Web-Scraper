@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { errorHeading, suggestions } from '../src/lib/advice.js';
+import { migrate } from '../src/lib/config.js';
+import { columnsOf, fillRate, toCsv } from '../src/lib/export.js';
+import { readNdjson } from '../src/lib/ndjson.js';
+import { groupNotes } from '../src/lib/notes.js';
+import { itemUrl, numberFormats, titleKey } from '../src/lib/records.js';
+import { buildRequest, formFromRun, sameRequest, shortUrl, siteOf, withScheme } from '../src/lib/request.js';
+import { parseFields } from '../src/lib/schema.js';
+import { nextSort, view } from '../src/lib/view.js';
+import { buildXlsx } from '../src/lib/xlsx.js';
+
+test('a field description becomes editable fields and goes back unchanged', () => {
+  const text = 'Each book: title (string), price (float, no currency symbol), tags (list of strings)';
+  const fields = parseFields(text);
+  assert.deepEqual(fields, [
+    { name: 'title', type: 'string', note: '' },
+    { name: 'price', type: 'float', note: 'no currency symbol' },
+    { name: 'tags', type: 'list', note: '' },
+  ]);
+  assert.equal(buildRequest({ what: 'Each book', fields, useFields: true }), text);
+});
+
+test('prose is not mistaken for fields', () => {
+  assert.deepEqual(parseFields('every book with its title and price'), []);
+  assert.deepEqual(parseFields(''), []);
+});
+
+test('the request is only the words unless fields are on', () => {
+  const form = { what: ' every book ', fields: [{ name: 'title', type: 'string', note: '' }], useFields: false };
+  assert.equal(buildRequest(form), 'every book');
+  assert.equal(buildRequest({ ...form, useFields: true }), 'every book: title (string)');
+  assert.equal(buildRequest({ ...form, what: '', useFields: true }), 'Each item: title (string)');
+  assert.equal(buildRequest({ what: '', fields: [], useFields: true }), '');
+});
+
+test('addresses are shown short and sent whole', () => {
+  assert.equal(withScheme(' example.com/a '), 'https://example.com/a');
+  assert.equal(withScheme('http://example.com'), 'http://example.com');
+  assert.equal(shortUrl('https://www.example.com/list/'), 'example.com/list');
+  assert.equal(siteOf('https://www.example.com?q=1'), 'example.com');
+});
+
+test('the same request is recognised however its address is written', () => {
+  const a = { url: 'example.com', what: 'every item', fields: [], useFields: false };
+  assert.ok(sameRequest(a, { ...a, url: 'https://example.com' }));
+  assert.ok(!sameRequest(a, { ...a, what: 'every price' }));
+});
+
+test('a run saved before the form kept its words still opens', () => {
+  const form = formFromRun({ url: 'https://example.com/', schema: 'Each item: name (string)' });
+  assert.equal(form.what, 'Each item: name (string)');
+  assert.equal(form.fields[0].name, 'name');
+  assert.equal(form.useFields, false);
+});
+
+test('old settings are brought up to date once', () => {
+  const old = migrate({ model: 'qwen/qwen3.8-27b', maxChars: 12000, backendUrl: 'http://localhost:8000' });
+  assert.deepEqual(old, { model: '', maxChars: 40000, backendUrl: 'http://localhost:8001' });
+  const chosen = { version: 4, model: 'qwen/qwen3.8-27b', maxChars: 12000, backendUrl: 'http://localhost:8000' };
+  assert.deepEqual(migrate(chosen), chosen);
+});
+
+test('filtering needs every word; sorting puts empty values last both ways', () => {
+  const rows = [{ n: 'Beta', p: 2 }, { n: 'alpha one', p: null }, { n: 'Alpha two', p: 10 }];
+  assert.deepEqual(view(rows, 'alpha TWO').map((e) => e.i), [2]);
+  assert.deepEqual(view(rows, '', { key: 'p', dir: 1 }).map((e) => e.i), [0, 2, 1]);
+  assert.deepEqual(view(rows, '', { key: 'p', dir: -1 }).map((e) => e.i), [2, 0, 1]);
+  assert.deepEqual([nextSort(null, 'p'), nextSort({ key: 'p', dir: 1 }, 'p'), nextSort({ key: 'p', dir: -1 }, 'p')],
+    [{ key: 'p', dir: 1 }, { key: 'p', dir: -1 }, null]);
+});
+
+test('a number column gets one number of decimals, and years no separator', () => {
+  const rows = [{ price: 50.1, year: 1997, mixed: 1 }, { price: 51.77, year: 2024, mixed: 'n/a' }, { price: null, year: 1984 }];
+  const formats = numberFormats(rows, ['price', 'year', 'mixed']);
+  assert.match(formats.price.format(50.1), /^50.10$/);
+  assert.equal(formats.year.format(1997), '1997');
+  assert.equal(formats.mixed, undefined);
+});
+
+test("a record's title and link are picked from its fields", () => {
+  const row = { url: 'https://x.test/1', image_url: 'https://x.test/i.png', name: 'A long name' };
+  assert.equal(titleKey(Object.keys(row), [row]), 'name');
+  assert.equal(itemUrl(row, 'https://x.test/found'), 'https://x.test/1');
+  assert.equal(itemUrl({ image_url: 'https://x.test/i.png' }, 'https://x.test/found'), 'https://x.test/found');
+  assert.equal(itemUrl({ name: 'n' }), null);
+});
+
+test('CSV quotes what needs it and keeps every column', () => {
+  assert.equal(toCsv([{ a: 'x "y", z', b: 1 }, { c: ['p', 'q'] }]), '"a","b","c"\n"x ""y"", z","1",""\n"","","[""p"",""q""]"');
+  assert.equal(toCsv(['one', 'two']), '"value"\n"one"\n"two"');
+  assert.deepEqual(columnsOf([{ a: 1 }, { b: 2 }]), ['a', 'b']);
+  assert.equal(fillRate([{ a: 1, b: null }, { a: 0, b: false }]), 0.75);
+});
+
+test('the Excel file is a zip holding the sheet, with numbers kept as numbers', () => {
+  const text = new TextDecoder('latin1').decode(buildXlsx([{ name: 'A & B', price: 5 }], ['name', 'price']));
+  assert.ok(text.startsWith('PK'));
+  assert.ok(text.includes('A &amp; B'));
+  assert.ok(text.includes('<c r="B2"><v>5</v></c>'));
+});
+
+test('events split across network chunks are put back together', async () => {
+  const chunks = ['{"a":', '1}\n\n{"b"', ':"é"}\n{"c":3}'].map((s) => new TextEncoder().encode(s));
+  const events = [];
+  for await (const e of readNdjson(new Response(new ReadableStream({
+    start(c) {
+      chunks.forEach((x) => c.enqueue(x));
+      c.close();
+    },
+  })))) events.push(e);
+  assert.deepEqual(events, [{ a: 1 }, { b: 'é' }, { c: 3 }]);
+});
+
+test('warnings of one kind become one note that says where', () => {
+  const notes = groupNotes([
+    'Page 2: Page text was cut off at 40,000 of 61,204 characters.',
+    'Page 3: Page text was cut off at 40,000 of 50,000 characters.',
+    'Something new happened.',
+  ]);
+  assert.equal(notes.length, 2);
+  assert.deepEqual([notes[0].id, notes[0].where, notes[0].details.length], ['cutoff', 'pages 2–3', 2]);
+  assert.deepEqual([notes[1].summary, notes[1].details], ['Something new happened.', []]);
+});
+
+test('an error names what failed, and advice never repeats the message', () => {
+  assert.equal(errorHeading({ step: 'fetch', message: 'Timeout' }), "The page didn't load.");
+  assert.equal(errorHeading({ step: 'fetch', message: 'Failed to fetch' }), "The backend didn't answer.");
+  assert.match(suggestions({ step: 'fetch', message: 'Failed to fetch' })[0], /start\.bat/);
+  assert.deepEqual(suggestions({ step: 'infer', message: "The AI service's usage limit was reached. Try again in a minute." }), []);
+  assert.match(suggestions({ step: 'fetch', message: 'There are no saved selectors for this site' })[0], /Hybrid/);
+  assert.equal(suggestions({ step: 'infer', message: 'Odd' }).length, 1);
+});

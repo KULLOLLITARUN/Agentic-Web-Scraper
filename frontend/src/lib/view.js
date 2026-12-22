@@ -2,14 +2,14 @@
 // its record's place on the page (`i`), which the No. labels, the marks on
 // the screenshot and the open links are keyed by.
 
+import { isEmpty } from './records.js';
+
 const text = (v) => {
   if (v == null) return '';
   if (Array.isArray(v)) return v.map(text).join(' ');
   if (typeof v === 'object') return Object.values(v).map(text).join(' ');
   return String(v);
 };
-
-const empty = (v) => v == null || v === '' || (Array.isArray(v) && v.length === 0);
 
 /** -1/0/1 for two values; empty values always go last (see `view`). */
 function compare(a, b) {
@@ -33,10 +33,10 @@ export function view(rows, query = '', sort = null) {
   }
   if (sort?.key) {
     const value = (row) => (row && typeof row === 'object' ? row[sort.key] : row);
-    out = [...out].sort((x, y) => {
+    out = out.toSorted((x, y) => {
       const a = value(x.row);
       const b = value(y.row);
-      if (empty(a) || empty(b)) return empty(a) - empty(b) || x.i - y.i;
+      if (isEmpty(a) || isEmpty(b)) return isEmpty(a) - isEmpty(b) || x.i - y.i;
       return compare(a, b) * sort.dir || x.i - y.i;
     });
   }

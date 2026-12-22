@@ -1,34 +1,29 @@
-import { animate, stagger } from 'animejs';
+// Movement. Simple state changes (dialogs, switches, tabs) are CSS transitions
+// in index.css; anime.js runs what needs a script: the reading line, numbers
+// that count, the pen stroke and the sketch on the start screen.
 
-const reducedMotion = () =>
-  typeof window !== 'undefined' &&
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+import { animate } from 'animejs/animation';
+import { createTimeline } from 'animejs/timeline';
+import { stagger } from 'animejs/utils';
+import { flushSync } from 'react-dom';
 
-// Thin wrapper around anime.js that skips animation for reduced-motion users.
-export function motion(targets, params) {
-  if (!targets || (Array.isArray(targets) && targets.length === 0)) return null;
-  if (reducedMotion()) {
-    return animate(targets, { ...params, duration: 0, delay: 0, loop: false, alternate: false });
+export const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** `animate`, but at once for people who asked for less movement. */
+export const motion = (targets, params) =>
+  animate(targets, reducedMotion() ? { ...params, duration: 0, delay: 0, loop: false, alternate: false } : params);
+
+export const scrollBehavior = () => (reducedMotion() ? 'auto' : 'smooth');
+
+export { createTimeline, stagger };
+
+/** Change the theme with a marker-like wipe where the browser can (see index.css). */
+export function wipe(change) {
+  if (!document.startViewTransition || reducedMotion()) {
+    change();
+    return;
   }
-  return animate(targets, params);
+  const root = document.documentElement;
+  root.classList.add('wiping');
+  document.startViewTransition(() => flushSync(change)).finished.finally(() => root.classList.remove('wiping'));
 }
-
-export const fadeUp = (targets, { delay = 0, step = 40, distance = 10 } = {}) =>
-  motion(targets, {
-    opacity: [0, 1],
-    translateY: [distance, 0],
-    duration: 500,
-    delay: stagger(step, { start: delay }),
-    ease: 'outQuart',
-  });
-
-export const popIn = (targets) =>
-  motion(targets, {
-    opacity: [0, 1],
-    scale: [0.96, 1],
-    translateY: [8, 0],
-    duration: 320,
-    ease: 'outBack(1.4)',
-  });
-
-export { stagger };
