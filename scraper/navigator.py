@@ -91,16 +91,8 @@ def user_agent_for(browser_version: str | None) -> str:
     )
 
 
-DEFAULT_HEADERS = {
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9",
-    "Upgrade-Insecure-Requests": "1",
-}
-
 CHROMIUM_LAUNCH_ARGS = [
     "--disable-blink-features=AutomationControlled",
-    "--no-sandbox",
-    "--disable-setuid-sandbox",
     "--disable-infobars",
     "--window-position=0,0",
     "--ignore-certificate-errors",
@@ -317,16 +309,32 @@ class Navigator:
         if self.browser_name == "camoufox":
             return await self._start_camoufox()
         self._playwright = await async_playwright().start()
-        launch_kwargs = {
-            "headless": self.headless,
-            "args": CHROMIUM_LAUNCH_ARGS,
-        }
-        try:
-            # Use installed Chrome channel when available for genuine browser fingerprint
-            self._browser = await self._playwright.chromium.launch(channel="chrome", **launch_kwargs)
-        except Exception:
-            self._browser = await self._playwright.chromium.launch(**launch_kwargs)
+        self._browser = await self._launch_chromium()
         return self
+
+    async def _launch_chromium(self) -> Browser:
+        """Chrome when it is installed (a genuine browser fingerprint), else the bundled Chromium.
+
+        Both are tried with the browser's sandbox, which keeps a harmful page away
+        from this machine. Some servers can't provide one (a container run as root,
+        a Linux that forbids user namespaces); there the browser runs without it,
+        and the log says so.
+        """
+        failure: Exception | None = None
+        for sandbox in (True, False):
+            for channel in ("chrome", None):
+                try:
+                    browser = await self._playwright.chromium.launch(
+                        channel=channel, headless=self.headless, args=CHROMIUM_LAUNCH_ARGS, chromium_sandbox=sandbox,
+                    )
+                except Exception as e:
+                    failure = e
+                    continue
+                if not sandbox:
+                    logger.warning("The browser is running WITHOUT its sandbox, which couldn't be started here. "
+                                   "Run the server as a normal user to get it back.")
+                return browser
+        raise failure
 
     async def _start_camoufox(self) -> "Navigator":
         try:

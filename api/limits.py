@@ -33,6 +33,8 @@ from collections import deque
 from contextlib import asynccontextmanager
 from typing import Callable
 
+from scraper.public import env_flag
+
 #: The most a public request may ask for (``field -> highest value``).
 PUBLIC_CEILINGS = {
     "max_pages": 3,
@@ -58,7 +60,7 @@ def scrape_timeout() -> int:
 
 
 def trust_proxy() -> bool:
-    return os.environ.get("MARKPULL_TRUST_PROXY", "").strip().lower() in ("1", "true", "yes")
+    return env_flag("MARKPULL_TRUST_PROXY")
 
 
 def visitor_id(client_host: str | None, forwarded_for: str | None) -> str:

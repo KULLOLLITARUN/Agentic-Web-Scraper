@@ -1,5 +1,4 @@
 import asyncio
-import functools
 import http.server
 import threading
 
