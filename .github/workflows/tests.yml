@@ -29,6 +29,9 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Lint (errors and unused code only)
+        run: pipx run ruff==0.17.8 check --select E9,F .
+
       - name: Install Chromium for the browser tests
         run: python -m playwright install --with-deps chromium
 
@@ -39,7 +42,7 @@ jobs:
         run: python -m pytest -q
 
   frontend:
-    name: Frontend build
+    name: Frontend checks and build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -56,6 +59,12 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run tests
+        run: npm test
 
       - name: Build
         run: npm run build

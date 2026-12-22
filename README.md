@@ -41,7 +41,7 @@ Type a sentence: **From** `books.toscrape.com` **get** `every book with its titl
 
 - **Plain words or exact fields.** Describe what you want, or define typed fields (`price (number)`, `in_stock (yes/no)`, `tags (list)`). Typed values are checked, and wrong ones are asked for again.
 - **See where each record came from.** A screenshot of the page with every record marked and numbered. Hover or click a record to jump to it on the page; records that couldn't be placed say so.
-- **Open the real item.** Each record gets an *open ↗* link to its own page (the product, story or listing), taken from the page itself, not guessed by the model.
+- **Open the real item.** Each record gets a ↗ link to its own page (the product, story or listing), taken from the page itself, not guessed by the model.
 - **Pages that move.** JavaScript-heavy sites are rendered in Chromium; the page is scrolled for lazy content, cookie banners are dismissed, and *Load more* / *Show more* buttons are pressed (up to 3 times by default).
 - **Many pages.** Follow "next page" links for up to 10 pages and get one combined list.
 - **Long pages.** Long text is read in overlapping parts and merged. If the model stops before the end of a list (it can skip a run of look-alike items), the rest of the page is read again.
@@ -122,7 +122,7 @@ Both launchers (`start.bat`, `start-dev.ps1`) start the two servers together and
 
 The port can also be changed per browser in the app's Settings. The API accepts browser requests from `localhost` / `127.0.0.1` on any port; to host the app elsewhere, list its address in `.env` as `CORS_ORIGINS=https://your-site.example`.
 
-Run the tests with `py -m pytest -q`.
+Run the backend tests with `py -m pytest -q`. The app has its own checks, run from `frontend/` (Node.js 22+): `npm test` and `npm run lint`.
 
 To share it with other people (public mode, their own keys, from your own PC through a free tunnel), see [docs/hosting.md](docs/hosting.md).
 
@@ -159,7 +159,7 @@ Optional fields:
 | Field | Default | What it does |
 |---|---|---|
 | `expect_list` | `true` | `false` for one record |
-| `max_pages` | `1` | follow "next page" links, up to 10 |
+| `max_pages` | `1` | follow "next page" links, up to 50 (the app offers up to 10) |
 | `scroll` / `max_scrolls` | `true` / `5` | scroll for lazy-loaded content |
 | `load_more` | `3` | press a "Load more" button up to N times (0 = never) |
 | `max_retries` | `3` | attempts when typed fields don't match |
@@ -168,7 +168,8 @@ Optional fields:
 | `page_format` | `text` | `markdown` gives the model the page with its headings, lists and tables kept (see below) |
 | `browser` | `chromium` | `camoufox` uses a stealth Firefox for sites that block Chromium (optional install, see below) |
 | `respect_robots` | `true` | read the site's `robots.txt` and stop if it disallows the page; `false` skips the check (only with the site's permission) |
-| `learn_selectors` | `false` | after the model reads a page, learn CSS selectors from its answer and read later pages of the same site with them, without the model (experimental, see below) |
+| `read_mode` | `model` | who reads the pages: `model` reads every one; `hybrid` lets the model read the first, learns CSS selectors from its answer and reads later pages with them; `selectors` uses only saved selectors, with no model call (experimental, see below) |
+| `learn_selectors` | `false` | the older name for `read_mode: "hybrid"` |
 | `use_cache` | `true` | reuse the answer when the same page text and fields were read before (kept 7 days in `.cache/`) |
 | `api_key` | from `.env` | use another key for this request |
 
@@ -184,7 +185,7 @@ python cli.py https://quotes.toscrape.com -s "Each quote: text (string), author 
 
 ## Learned selectors (experimental)
 
-With `learn_selectors: true` (CLI: `--learn`), the model reads the first page as usual. If its answer was clean, Markpull finds where each value sits in the HTML and works out CSS selectors for the repeated item block and for each field. Later pages of the same site and request are then read with those selectors, with no model call, and the response lists them in `selector_pages`.
+With `read_mode: "hybrid"` (CLI: `--learn`; in the app: *How pages are read*, under advanced), the model reads the first page as usual. If its answer was clean, Markpull finds where each value sits in the HTML and works out CSS selectors for the repeated item block and for each field. Later pages of the same site and request are then read with those selectors, with no model call, and the response lists them in `selector_pages`.
 
 A page is only read this way when the item blocks are found, each field is filled about as often as when the selectors were learned, there are about as many records as on earlier pages, and the values pass the same type checks as the model's answer. Otherwise the model reads it, and the selectors are learned again from its answer.
 
@@ -259,4 +260,6 @@ Only scrape sites you're allowed to. Markpull checks `robots.txt` by default; st
 
 ## License
 
-MIT. See `LICENSE`.
+MIT. See [`LICENSE`](LICENSE).
+
+The app's typefaces, [Instrument Serif](https://github.com/Instrument/instrument-serif), [Schibsted Grotesk](https://github.com/schibsted/schibsted-grotesk) and [IBM Plex Mono](https://github.com/IBM/plex), are served with the app itself and are under the SIL Open Font License 1.1.

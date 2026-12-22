@@ -37,6 +37,7 @@ All optional. Set them in the terminal before running the script.
 
 ## Things to know
 
+- **Run it as a normal user, not as administrator or root.** The browser opens strangers' pages inside its own sandbox. Where the sandbox can't start (typically a container run as root) the browser still runs, and the server log warns that it is unprotected.
 - **Your PC and your connection do the work.** Visitors' scrapes run from your home internet connection, so sites see your address. Pick a low `MARKPULL_MAX_CONCURRENT` and watch for abuse.
 - **Your home network.** A page that points its name at a private address is caught (the real address of every answer is checked and the page is dropped unread), but a request can still reach the private service before it is dropped. Don't run this on a network with devices you can't afford to poke at; a spare machine or a VM is safer.
 - **Your `.env` key stays on the server** and is never used for visitors. You can remove it from `.env` while sharing if you like (the server warns about it at start).
