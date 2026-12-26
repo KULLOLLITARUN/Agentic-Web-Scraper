@@ -7,7 +7,7 @@
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=flat&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat&logo=fastapi&logoColor=white)
 ![Playwright](https://img.shields.io/badge/Playwright-Chromium-2EAD33?style=flat&logo=playwright&logoColor=white)
-![React](https://img.shields.io/badge/React-18-61DAFB?style=flat&logo=react&logoColor=black)
+![React](https://img.shields.io/badge/React-19-61DAFB?style=flat&logo=react&logoColor=black)
 [![Tests](https://github.com/KULLOLLITARUN/Agentic-Web-Scraper/actions/workflows/tests.yml/badge.svg)](https://github.com/KULLOLLITARUN/Agentic-Web-Scraper/actions/workflows/tests.yml)
 ![License](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat)
 
