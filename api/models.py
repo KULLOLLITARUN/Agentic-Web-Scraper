@@ -93,6 +93,10 @@ class ScrapeRequest(BaseModel):
         default=True,
         description="Check the site's robots.txt and stop if it asks bots not to read the page.",
     )
+    allow_bad_certs: bool = Field(
+        default=False,
+        description="Read a site even when its security certificate is expired, for another site or not from a trusted issuer. The result then carries a warning. Off: such a site is not read.",
+    )
     read_mode: Literal["model", "hybrid", "selectors"] | None = Field(
         default=None,
         description="Who reads each page. 'model': the model reads every page. 'hybrid': the model reads the first page, learns CSS selectors from its answer and reads later pages with them (falling back to the model when a page doesn't fit). 'selectors': only selectors saved by an earlier hybrid run read the pages, with no model call; stops when none are saved or they don't fit. Defaults to 'hybrid' when learn_selectors is true, otherwise 'model'.",

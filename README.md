@@ -168,6 +168,7 @@ Optional fields:
 | `page_format` | `text` | `markdown` gives the model the page with its headings, lists and tables kept (see below) |
 | `browser` | `chromium` | `camoufox` uses a stealth Firefox for sites that block Chromium (optional install, see below) |
 | `respect_robots` | `true` | read the site's `robots.txt` and stop if it disallows the page; `false` skips the check (only with the site's permission) |
+| `allow_bad_certs` | `false` | `true` reads a site even when its security certificate is expired or can't be trusted, and adds a warning; otherwise Markpull stops there |
 | `read_mode` | `model` | who reads the pages: `model` reads every one; `hybrid` lets the model read the first, learns CSS selectors from its answer and reads later pages with them; `selectors` uses only saved selectors, with no model call (experimental, see below) |
 | `learn_selectors` | `false` | the older name for `read_mode: "hybrid"` |
 | `use_cache` | `true` | reuse the answer when the same page text and fields were read before (kept 7 days in `.cache/`) |

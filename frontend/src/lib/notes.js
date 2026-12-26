@@ -9,6 +9,7 @@ const KINDS = [
   { id: 'cutoff', test: /cut off at|Only the first/, title: 'Page text cut off', hint: 'Items further down may be missing.', action: 'settings' },
   { id: 'short', test: /Only \d+ records here/, title: 'Fewer records than earlier pages', hint: 'It was read twice; the page may be shorter, or some were missed.', action: 'rerun' },
   { id: 'stopped', test: /Stopped after page/, title: 'Stopped early', hint: 'Something went wrong after that; the records from the finished pages are kept.' },
+  { id: 'certificate', test: /^The security certificate of/, title: "This site couldn't prove who it is" },
   { id: 'cancelled', test: /You stopped the run/, title: 'Stopped early' },
 ];
 const OTHER = { id: 'other', title: 'Note' };

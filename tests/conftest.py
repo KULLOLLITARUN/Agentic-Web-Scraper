@@ -6,6 +6,9 @@ from scraper import pipeline as pipeline_module
 class AllowAll:
     """Stands in for the robots.txt check so tests never touch the network."""
 
+    def __init__(self, **_):
+        pass
+
     async def check(self, url):
         return None
 

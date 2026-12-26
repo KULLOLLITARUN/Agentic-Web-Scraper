@@ -42,6 +42,8 @@ export default function Advanced({ options, setOption, selectorStatus }) {
           <Toggle label="Show browser window" checked={!options.headless} onChange={(on) => setOption('headless', !on)} />
           <Toggle label="Stealth browser (Camoufox)" title="A stealth Firefox for sites that block the normal browser. Needs the optional Camoufox install (requirements-camoufox.txt); slower."
             checked={options.browser === 'camoufox'} onChange={(on) => setOption('browser', on ? 'camoufox' : 'chromium')} />
+          <Toggle label="Open sites with a bad certificate" title="Read a site even when its security certificate is expired or can't be trusted. It may not be the real site, so use this only for sites you know."
+            checked={options.allowBadCerts} onChange={set('allowBadCerts')} />
           <ReadMode options={options} setOption={setOption} status={selectorStatus} />
         </>
       )}

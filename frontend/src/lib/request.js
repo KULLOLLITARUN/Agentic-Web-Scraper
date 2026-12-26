@@ -12,6 +12,7 @@ export const DEFAULT_OPTIONS = {
   headless: true,
   browser: 'chromium',
   readMode: 'model',
+  allowBadCerts: false,
 };
 
 export const withScheme = (url) => (/^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`);

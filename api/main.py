@@ -158,6 +158,7 @@ def apply_public_rules(request: ScrapeRequest, http: Request | None = None) -> N
             raise HTTPException(status_code=400, detail=f"{field} can be at most {highest:,} on this site.")
     request.headless = True  # a visible browser window would open on the server
     request.respect_robots = True  # a visitor can't switch off a site's own rules
+    request.allow_bad_certs = False
 
     if limits.scheduler().is_full():  # before the visitor's allowance is spent on a refused request
         raise _busy()
@@ -372,6 +373,7 @@ def _build_pipeline(request: ScrapeRequest) -> ScraperPipeline:
         max_chars=request.max_chars,
         use_cache=request.use_cache,
         respect_robots=request.respect_robots,
+        allow_bad_certs=request.allow_bad_certs,
         page_format=request.page_format,
         read_mode=request.read_mode or ("hybrid" if request.learn_selectors else "model"),
     )

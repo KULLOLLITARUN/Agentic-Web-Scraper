@@ -237,6 +237,29 @@ def test_follows_next_links_and_combines_items(monkeypatch):
     assert pages == [(1, 1, 1), (2, 1, 2), (3, 1, 3)]
 
 
+def test_a_bad_certificate_that_was_allowed_is_reported_once(monkeypatch):
+    seen = {}
+
+    class Untrusted(PagedNavigator):
+        def __init__(self, **kw):
+            seen.update(kw)
+            self.bad_certificates = {}
+
+        async def fetch(self, url, **_):
+            self.bad_certificates["site.test"] = "The security certificate of site.test has expired or isn't valid yet"
+            return await super().fetch(url)
+
+    PagedNavigator.pages = SITE
+    monkeypatch.setattr(pipeline_module, "Navigator", Untrusted)
+    p = ScraperPipeline(api_key="test-key", allow_bad_certs=True)
+    p._brain = FakeBrain(['[{"name": "one"}]', '[{"name": "two"}]'])
+    result = asyncio.run(p.run("https://site.test/1", "name (string)", max_pages=2))
+
+    assert seen["allow_bad_certs"] is True
+    assert result["items_count"] == 2
+    assert len(result["warnings"]) == 1 and "opened anyway" in result["warnings"][0]
+
+
 def test_each_finished_page_carries_its_own_records(monkeypatch):
     result, events = run_pages(
         monkeypatch, SITE, ['[{"name": "one"}]', '[{"name": "two"}]', '[{"name": "three"}]'], max_pages=5
@@ -796,7 +819,7 @@ def test_the_chosen_browser_reaches_the_navigator(monkeypatch):
 
     asyncio.run(p.run("https://example.com", "name (string)", browser="camoufox"))
 
-    assert seen == {"headless": True, "browser": "camoufox"}
+    assert seen == {"headless": True, "browser": "camoufox", "allow_bad_certs": False}
 
 
 def test_markdown_page_format_reaches_the_model_as_markdown(monkeypatch):

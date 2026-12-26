@@ -12,11 +12,13 @@ const HEADINGS = {
 
 const aboutSavedSelectors = (message) => /saved selectors/i.test(message);
 const noAnswer = (message) => /failed to fetch|networkerror|load failed|lost connection/i.test(message);
+const badCertificate = (message) => /security certificate of/i.test(message);
 const oldBackend = (message) => /running older code/i.test(message);
 
 export function errorHeading({ step, message }) {
   if (aboutSavedSelectors(message)) return "Saved selectors can't read this page.";
   if (noAnswer(message) || oldBackend(message)) return HOSTED ? "The server didn't answer." : "The backend didn't answer.";
+  if (badCertificate(message)) return "This site couldn't prove who it is.";
   return HEADINGS[step] || "That didn't work.";
 }
 
@@ -29,7 +31,7 @@ export function suggestions({ step, message }) {
     ];
   }
   // These messages already say what to do.
-  if (oldBackend(message) || /usage limit|rate limit|too many requests|server is busy/.test(m)) return [];
+  if (oldBackend(message) || badCertificate(message) || /usage limit|rate limit|too many requests|server is busy/.test(m)) return [];
   if (noAnswer(message)) {
     return [HOSTED
       ? "Couldn't reach the server. Check your connection and try again in a moment."

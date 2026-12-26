@@ -23,6 +23,7 @@ export function limitOptions(o) {
     headless: true,
     browser: 'chromium',
     readMode: 'model',
+    allowBadCerts: false,
   };
 }
 

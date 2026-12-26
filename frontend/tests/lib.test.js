@@ -154,6 +154,14 @@ test('an error names what failed, and advice never repeats the message', () => {
   assert.equal(suggestions({ step: 'infer', message: 'Odd' }).length, 1);
 });
 
+test('a site with a bad certificate is explained, without advice that does not help', () => {
+  const message = "The security certificate of x.test has expired or isn't valid yet, so this may not be the real site. Markpull stopped.";
+  assert.equal(errorHeading({ step: 'fetch', message }), "This site couldn't prove who it is.");
+  assert.deepEqual(suggestions({ step: 'fetch', message }), []);
+  const [note] = groupNotes(["The security certificate of x.test belongs to another site. It was opened anyway, as you asked, so check that the records look right."]);
+  assert.equal(note.title, "This site couldn't prove who it is");
+});
+
 test('a run stopped early says why, by you or by a problem', () => {
   const [mine] = groupNotes(["You stopped the run after page 3, so later pages weren't read."]);
   assert.deepEqual([mine.title, mine.summary, mine.details], ['Stopped early', "You stopped the run after page 3, so later pages weren't read.", []]);
