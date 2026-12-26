@@ -37,7 +37,7 @@ function Pill({ label, value, onChange, disabled = false, children }) {
   return (
     <label className={`inline-flex items-center gap-1.5 h-8 pl-3 pr-2 rounded-full border border-line2 bg-surface text-[13px] text-muted whitespace-nowrap focus-within:border-fg ${disabled ? 'opacity-50' : ''}`}>
       {label}
-      <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} className="bg-surface font-semibold text-fg rounded">
+      <select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} className="bg-surface font-semibold text-fg rounded-sm">
         {children}
       </select>
     </label>
@@ -105,7 +105,7 @@ export default function Composer({ form, onChange, sweep, selectorStatus, runnin
           </button>
         ) : (
           <button type="button" id="run" onClick={onRun} disabled={!canRun}
-            className="order-last md:order-none w-full md:w-auto md:ml-auto h-12 md:h-11 px-6 rounded-lg bg-fg text-bg font-semibold inline-flex items-center justify-center gap-2.5 shadow-[0_2px_0_rgba(0,0,0,.28)] hover:bg-fg/90 active:translate-y-px active:shadow-none disabled:opacity-40 transition-[background-color,transform,box-shadow]">
+            className="order-last md:order-none w-full md:w-auto md:ml-auto h-12 md:h-11 px-6 rounded-lg bg-fg text-bg font-semibold inline-flex items-center justify-center gap-2.5 shadow-[0_2px_0_rgba(0,0,0,.28)] hover:bg-fg/90 active:translate-y-px active:shadow-none disabled:opacity-40 transition-[background-color,translate,box-shadow]">
             Run scrape <kbd className="hidden md:inline font-mono text-[11px] font-normal opacity-70">Ctrl ↵</kbd>
           </button>
         )}

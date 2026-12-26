@@ -4,7 +4,7 @@ import { formFromPreset, siteOf } from '../../lib/request.js';
 function Choice({ title, note, chosen, order, onClick }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={chosen} style={{ '--i': order }}
-      className={`rise group text-left bg-surface border rounded px-3.5 py-3 transition-colors ${chosen ? 'border-fg' : 'border-line hover:border-fg'}`}>
+      className={`rise group text-left bg-surface border rounded-sm px-3.5 py-3 transition-colors ${chosen ? 'border-fg' : 'border-line hover:border-fg'}`}>
       <span className="block font-semibold text-sm leading-snug">{title}</span>
       <span className="block mt-1 font-mono text-xs text-faint">{note}</span>
     </button>

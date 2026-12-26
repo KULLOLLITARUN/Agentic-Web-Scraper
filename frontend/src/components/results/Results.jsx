@@ -97,7 +97,7 @@ export default function Results({ state, onRerun, onOpenSettings, focus, onFocus
         )}
       </div>
 
-      <div className={`overflow-auto overscroll-contain md:flex-1 md:min-h-[160px] ${layout === 'cards' ? '' : 'border border-line rounded bg-surface'}`}>
+      <div className={`overflow-auto overscroll-contain md:flex-1 md:min-h-[160px] ${layout === 'cards' ? '' : 'border border-line rounded-sm bg-surface'}`}>
         {words && !shown.length ? (
           <p className="m-0 px-4 py-8 text-center text-sm text-muted">
             Nothing matches “{words}”. <button type="button" onClick={() => setQuery('')} className="link">Clear the filter</button>

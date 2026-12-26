@@ -7,7 +7,7 @@ function Note({ title, where, details = [], children }) {
       <b className="font-semibold">{title}</b>{where && ` on ${where}`}. {children}
       {details.length > 0 && (
         <details className="mt-0.5 text-xs text-muted">
-          <summary className="cursor-pointer w-fit rounded-sm hover:text-fg">what was reported</summary>
+          <summary className="cursor-pointer w-fit rounded-xs hover:text-fg">what was reported</summary>
           <ul className="m-0 mt-1 pl-4 list-disc space-y-0.5">{[...new Set(details)].map((d) => <li key={d}>{d}</li>)}</ul>
         </details>
       )}

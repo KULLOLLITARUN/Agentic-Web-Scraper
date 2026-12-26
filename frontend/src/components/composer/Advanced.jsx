@@ -7,7 +7,7 @@ function Toggle({ label, title, checked, onChange }) {
       <span title={title}>{label}</span>
       <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}
         className={`relative w-9 h-5 rounded-full transition-colors shrink-0 ${checked ? 'bg-fg' : 'bg-line2'}`}>
-        <span className={`absolute left-0.5 top-0.5 w-4 h-4 rounded-full bg-surface shadow transition-transform duration-200 ease-[cubic-bezier(.3,1.5,.5,1)] ${checked ? 'translate-x-4' : ''}`} />
+        <span className={`absolute left-0.5 top-0.5 w-4 h-4 rounded-full bg-surface shadow-sm transition-transform duration-200 ease-[cubic-bezier(.3,1.5,.5,1)] ${checked ? 'translate-x-4' : ''}`} />
       </button>
     </div>
   );
@@ -29,7 +29,7 @@ export default function Advanced({ options, setOption, selectorStatus }) {
     <div className="pt-3.5 pb-1 grid sm:grid-cols-2 lg:grid-cols-3 gap-3 max-w-5xl">
       <label className="option">
         Retry attempts
-        <select value={options.retries} onChange={(e) => setOption('retries', Number(e.target.value))} className="bg-surface font-mono text-[13px] rounded">
+        <select value={options.retries} onChange={(e) => setOption('retries', Number(e.target.value))} className="bg-surface font-mono text-[13px] rounded-sm">
           {[1, 2, 3, 5].filter((n) => !HOSTED || n <= CEILINGS.retries).map((n) => <option key={n} value={n}>{n}</option>)}
         </select>
       </label>

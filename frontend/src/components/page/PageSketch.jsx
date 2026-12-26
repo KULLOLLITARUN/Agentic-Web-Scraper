@@ -4,7 +4,7 @@ import { recordNo } from '../../lib/records.js';
 import Sheet from './Sheet.jsx';
 
 const TILES = [0, 1, 2, 3, 4, 5];
-const bar = 'block h-[7px] rounded-sm bg-line';
+const bar = 'block h-[7px] rounded-xs bg-line';
 
 /**
  * The start screen: a drawing of a page being read once, the way a real one
@@ -44,12 +44,12 @@ export default function PageSketch({ address }) {
           <div className="flex-1 grid grid-cols-3 grid-rows-2 gap-x-5 gap-y-7 md:gap-x-7 md:gap-y-8">
             {TILES.map((i) => (
               <div key={i} className="relative flex flex-col gap-2.5 min-h-0">
-                <span className="flex-1 min-h-0 rounded-sm bg-subtle border border-line" />
+                <span className="flex-1 min-h-0 rounded-xs bg-subtle border border-line" />
                 <span className={`${bar} bg-line2`} style={{ width: `${[86, 64, 92, 72, 88, 60][i]}%` }} />
                 <span className={`${bar} w-2/5`} />
                 <span data-sketch="mark" style={{ rotate: `${((i % 3) - 1) * 0.5}deg` }}
                   className="absolute -inset-x-2 -inset-y-1.5 origin-left rounded-[3px_10px_4px_12px] border-b-[3px] border-hl bg-hl/45 mix-blend-multiply dark:mix-blend-normal dark:bg-hl/20" />
-                <span data-sketch="number" className="absolute -left-3.5 -top-3.5 bg-fg text-bg font-mono text-[11px] font-medium px-1.5 rounded-sm">{recordNo(i)}</span>
+                <span data-sketch="number" className="absolute -left-3.5 -top-3.5 bg-fg text-bg font-mono text-[11px] font-medium px-1.5 rounded-xs">{recordNo(i)}</span>
               </div>
             ))}
           </div>

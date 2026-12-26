@@ -26,10 +26,10 @@ function Dot({ number, state }) {
 }
 
 function PageTile({ n, page }) {
-  if (!page) return <div className="rounded border border-dashed border-line2 px-2.5 py-2 text-faint font-mono">page {n}</div>;
+  if (!page) return <div className="rounded-sm border border-dashed border-line2 px-2.5 py-2 text-faint font-mono">page {n}</div>;
   const live = page.status === 'running';
   return (
-    <div className={`rounded border bg-surface px-2.5 py-2 transition-colors ${live ? 'border-pencil' : 'border-line'}`}>
+    <div className={`rounded-sm border bg-surface px-2.5 py-2 transition-colors ${live ? 'border-pencil' : 'border-line'}`}>
       <div className="flex justify-between">
         <span className="font-mono">page {n}</span>
         <span className={live ? 'text-pencil' : 'text-ok'}>{live ? 'reading' : `${page.records} ✓`}</span>

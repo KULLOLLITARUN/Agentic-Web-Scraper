@@ -1,7 +1,7 @@
 import { Plus, X } from 'lucide-react';
 import { TYPES } from '../../lib/schema.js';
 
-const cell = 'w-full border border-line rounded bg-bg px-2 py-1 text-[13px] transition-colors focus:border-fg';
+const cell = 'w-full border border-line rounded-sm bg-bg px-2 py-1 text-[13px] transition-colors focus:border-fg';
 const td = 'px-2 py-1.5 border-b border-line';
 
 /** Exact fields: a name, a type to check and a note for the model. */
@@ -34,7 +34,7 @@ export default function FieldsTable({ fields, onChange }) {
                 <input value={f.note} onChange={(e) => update(i, { note: e.target.value })} placeholder="optional" aria-label={`Note for ${f.name || `field ${i + 1}`}`} className={`${cell} placeholder:text-faint`} />
               </td>
               <td className="px-1 border-b border-line">
-                <button type="button" onClick={() => onChange(fields.filter((_, j) => j !== i))} className="w-7 h-7 grid place-items-center rounded text-faint hover:text-fg" aria-label={`Remove ${f.name || `field ${i + 1}`}`}>
+                <button type="button" onClick={() => onChange(fields.filter((_, j) => j !== i))} className="w-7 h-7 grid place-items-center rounded-sm text-faint hover:text-fg" aria-label={`Remove ${f.name || `field ${i + 1}`}`}>
                   <X size={14} />
                 </button>
               </td>
@@ -43,7 +43,7 @@ export default function FieldsTable({ fields, onChange }) {
         </tbody>
       </table>
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
-        <button type="button" onClick={() => onChange([...fields, { name: '', type: 'string', note: '' }])} className="inline-flex items-center gap-1 text-[13px] font-medium rounded">
+        <button type="button" onClick={() => onChange([...fields, { name: '', type: 'string', note: '' }])} className="inline-flex items-center gap-1 text-[13px] font-medium rounded-sm">
           <Plus size={14} /> Add field
         </button>
         <span className="text-xs text-faint">Each record is checked against these types; mismatches are asked again.</span>

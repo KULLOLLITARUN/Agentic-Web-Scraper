@@ -9,13 +9,13 @@ const CARD_FIELDS = 5;
 
 /** A record's number: the button that shows it on the page (a press anywhere on its row does too). */
 function RecordNo({ i, prefix = '' }) {
-  return <button type="button" aria-label={`Show record ${recordNo(i)} on the page`} className="font-mono text-faint rounded-sm">{prefix}{recordNo(i)}</button>;
+  return <button type="button" aria-label={`Show record ${recordNo(i)} on the page`} className="font-mono text-faint rounded-xs">{prefix}{recordNo(i)}</button>;
 }
 
 function OpenLink({ url, i }) {
   return (
     <a href={url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} title={`Open ${url}`} aria-label={`Open the page of record ${recordNo(i)}`}
-      className="inline-grid place-items-center w-5 h-5 rounded-sm text-faint hover:text-fg hover:bg-subtle transition-colors">
+      className="inline-grid place-items-center w-5 h-5 rounded-xs text-faint hover:text-fg hover:bg-subtle transition-colors">
       <ArrowUpRight size={14} />
     </a>
   );
@@ -29,7 +29,7 @@ export function Cards({ entries, cols, titleCol, formats, focus, missed, link, u
       {entries.map(({ row, i }, order) => (
         // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- the number inside is the button
         <article key={i} data-record={i} {...link(i)} style={{ '--i': order }}
-          className={`rise bg-surface border rounded px-3 pt-2 pb-2.5 transition-colors cursor-pointer ${focus === i ? 'border-fg bg-hl/10' : 'border-line hover:border-fg'}`}>
+          className={`rise bg-surface border rounded-sm px-3 pt-2 pb-2.5 transition-colors cursor-pointer ${focus === i ? 'border-fg bg-hl/10' : 'border-line hover:border-fg'}`}>
           <div className="flex items-center justify-between gap-2 text-xs h-6">
             <RecordNo i={i} prefix="No. " />
             {urlOf(row, i) && <OpenLink url={urlOf(row, i)} i={i} />}
@@ -67,7 +67,7 @@ export function Table({ entries, cols, formats, sort, onSort, focus, missed, lin
             return (
               <th key={c} aria-sort={dir ? (dir === 1 ? 'ascending' : 'descending') : onSort && 'none'} className={`${th} ${formats[c] ? 'text-right' : 'text-left'}`}>
                 {onSort ? (
-                  <button type="button" onClick={() => onSort(nextSort(sort, c))} className={`rounded-sm transition-colors hover:text-fg ${dir ? 'text-fg' : ''}`} title="Sort by this column">
+                  <button type="button" onClick={() => onSort(nextSort(sort, c))} className={`rounded-xs transition-colors hover:text-fg ${dir ? 'text-fg' : ''}`} title="Sort by this column">
                     {fieldLabel(c)}{dir !== 0 && <span className="font-mono"> {ARROW[dir]}</span>}
                   </button>
                 ) : fieldLabel(c)}

@@ -13,7 +13,7 @@ function Opening({ url }) {
       <div className="w-full max-w-sm space-y-3">
         <div className="font-mono text-xs text-muted truncate">opening {url}</div>
         {[80, 64, 72, 48].map((w, i) => (
-          <div key={w} className="h-2.5 rounded bg-subtle animate-pulse mx-auto" style={{ width: `${w}%`, animationDelay: `${i * 120}ms` }} />
+          <div key={w} className="h-2.5 rounded-sm bg-subtle animate-pulse mx-auto" style={{ width: `${w}%`, animationDelay: `${i * 120}ms` }} />
         ))}
       </div>
     </div>
@@ -63,7 +63,7 @@ function Page({ state, focus, flash, onFocus, onPick }) {
     <span className="flex gap-0.5">
       {taken.map((n) => (
         <button key={n} type="button" onClick={() => setPicked(n)} aria-label={`Page ${n}`} aria-pressed={n === shown}
-          className={`font-mono text-[11px] px-2 py-0.5 rounded-sm transition-colors ${n === shown ? 'bg-fg text-bg' : 'text-faint hover:text-fg'}`}>
+          className={`font-mono text-[11px] px-2 py-0.5 rounded-xs transition-colors ${n === shown ? 'bg-fg text-bg' : 'text-faint hover:text-fg'}`}>
           p{n}
         </button>
       ))}

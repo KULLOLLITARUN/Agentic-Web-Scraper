@@ -39,7 +39,7 @@ export default function Mark({ box, order, shot, focused, flash, onFocus, onPick
           focused ? 'bg-hl/90 dark:bg-hl/45 shadow-[0_0_0_2px_rgb(var(--fg))]' : 'bg-hl/50 dark:bg-hl/25'
         }`}
       />
-      <span ref={number} style={{ left, top }} className="absolute -ml-1.5 -mt-[11px] pointer-events-none bg-fg text-bg font-mono text-[11px] font-medium px-1.5 rounded-sm">
+      <span ref={number} style={{ left, top }} className="absolute -ml-1.5 -mt-[11px] pointer-events-none bg-fg text-bg font-mono text-[11px] font-medium px-1.5 rounded-xs">
         {recordNo(box.i)}
       </span>
     </>

@@ -11,14 +11,14 @@ function Saved({ saved, onRun, onEdit, onDelete }) {
   return (
     <ul className="p-2 m-0 list-none">
       {saved.map((s, i) => (
-        <li key={s.id} style={{ '--i': i }} className="rise px-3 py-3 rounded hover:bg-subtle flex items-center gap-3">
+        <li key={s.id} style={{ '--i': i }} className="rise px-3 py-3 rounded-sm hover:bg-subtle flex items-center gap-3">
           <div className="min-w-0 flex-1">
             <div className="text-sm font-medium truncate">{s.what || 'typed fields'}</div>
             <div className="font-mono text-xs text-faint truncate mt-0.5">{shortUrl(s.url)}</div>
           </div>
           <button type="button" onClick={() => onEdit(s)} className="btn-ghost text-xs">Edit</button>
           <button type="button" onClick={() => onRun(s)} className="btn-outline text-xs"><Play size={13} /> Run</button>
-          <button type="button" onClick={() => onDelete(s.id)} aria-label={`Delete saved request ${s.what}`} className="w-7 h-7 grid place-items-center rounded text-faint hover:text-pencil">
+          <button type="button" onClick={() => onDelete(s.id)} aria-label={`Delete saved request ${s.what}`} className="w-7 h-7 grid place-items-center rounded-sm text-faint hover:text-pencil">
             <X size={15} />
           </button>
         </li>
@@ -33,7 +33,7 @@ function Runs({ history, onSelect }) {
     <ul className="p-2 m-0 list-none">
       {history.map((run, i) => (
         <li key={run.id} style={{ '--i': i }} className="rise">
-          <button type="button" onClick={() => onSelect(run)} className="w-full text-left px-3 py-3 rounded hover:bg-subtle focus-visible:outline-offset-[-2px] flex items-center gap-3 group transition-colors">
+          <button type="button" onClick={() => onSelect(run)} className="w-full text-left px-3 py-3 rounded-sm hover:bg-subtle focus-visible:outline-offset-[-2px] flex items-center gap-3 group transition-colors">
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-medium truncate">{shortUrl(run.url)}</span>
               <span className="block text-xs text-muted truncate mt-0.5">{run.schema}</span>

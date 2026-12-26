@@ -1,8 +1,39 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
 
-/* Theme tokens (RGB channels so Tailwind opacity modifiers work). Every text
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* The names the classes use: bg-surface, text-muted, font-serif, shadow-pop... */
+@theme inline {
+  --color-bg: rgb(var(--bg));
+  --color-surface: rgb(var(--surface));
+  --color-subtle: rgb(var(--subtle));
+  --color-line: rgb(var(--line));
+  --color-line2: rgb(var(--line2));
+  --color-fg: rgb(var(--fg));
+  --color-muted: rgb(var(--muted));
+  --color-faint: rgb(var(--faint));
+  --color-hl: rgb(var(--hl));
+  --color-pencil: rgb(var(--pencil));
+  --color-ok: rgb(var(--ok));
+  --color-warn: rgb(var(--warn));
+
+  --font-serif: 'Instrument Serif', Georgia, serif;
+  --font-sans: 'Schibsted Grotesk Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace;
+
+  --shadow-sheet: 0 1px 0 rgb(20 33 61 / 0.05), 0 10px 28px -14px rgb(20 33 61 / 0.3);
+  --shadow-pop: 0 20px 50px -12px rgb(0 0 0 / 0.35);
+
+  /* Fixed heights: Tailwind's own grow and shrink with a font size set next to text-sm. */
+  --text-xs--line-height: 1rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl--line-height: 1.75rem;
+  --text-2xl--line-height: 2rem;
+}
+
+/* Theme tokens (RGB channels, so rgb(var(--hl) / 0.6) works below). Every text
    colour keeps 4.5:1 against bg, surface and subtle in both themes. */
 :root {
   color-scheme: light;
@@ -40,6 +71,13 @@
   body {
     @apply bg-bg text-fg font-sans antialiased;
   }
+  td,
+  th {
+    padding: 1px;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
   ::selection {
     background: rgb(var(--hl) / 0.6);
     color: rgb(20 33 61);
@@ -57,7 +95,7 @@
   }
   /* The two blanks of the sentence: a line to write on, washed with the highlighter while in use. */
   .blank {
-    @apply min-w-0 border-0 border-b-2 border-fg bg-transparent px-0.5 pb-0.5 rounded-none outline-none
+    @apply min-w-0 border-0 border-b-2 border-fg bg-transparent px-0.5 pb-0.5 rounded-none outline-hidden
       transition-colors placeholder:text-faint focus:border-pencil focus:bg-hl/25
       disabled:border-dashed disabled:text-muted dark:focus:bg-hl/10;
   }
@@ -78,7 +116,7 @@
   }
   .btn-primary {
     @apply inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-md text-sm font-medium whitespace-nowrap
-      bg-fg text-bg border border-fg transition-[background-color,transform]
+      bg-fg text-bg border border-fg transition-[background-color,translate]
       hover:bg-fg/90 active:translate-y-px disabled:opacity-40 disabled:pointer-events-none;
   }
 

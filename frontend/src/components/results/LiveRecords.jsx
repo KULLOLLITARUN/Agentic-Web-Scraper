@@ -14,7 +14,7 @@ export default function LiveRecords({ records, marks, focus, onFocus, onPick }) 
   return (
     <section aria-label="Records so far" className="mt-4 md:grow md:basis-0 md:min-h-[220px] flex flex-col">
       <p className="m-0 mb-2 text-xs text-faint">From the pages read so far. Sorting and exports come when the run ends.</p>
-      <div className="overflow-auto overscroll-contain max-h-[60vh] md:max-h-none md:min-h-0 border border-line rounded bg-surface">
+      <div className="overflow-auto overscroll-contain max-h-[60vh] md:max-h-none md:min-h-0 border border-line rounded-sm bg-surface">
         <Table entries={entries} cols={cols} formats={formats} focus={focus} missed={missed} link={link} urlOf={(row, i) => itemUrl(row, placed.get(i)?.href)} />
       </div>
     </section>

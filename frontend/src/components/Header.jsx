@@ -20,7 +20,7 @@ export default function Header({ runNumber, onHome, onOpenHistory, historyCount,
         <span className="ml-[6px]">{APP_NAME.rest}</span>
       </button>
       {runNumber != null && (
-        <span className="hidden sm:inline-block font-mono text-xs px-2 py-0.5 border border-line2 rounded text-muted">
+        <span className="hidden sm:inline-block font-mono text-xs px-2 py-0.5 border border-line2 rounded-sm text-muted">
           No. {String(runNumber).padStart(4, '0')}
         </span>
       )}

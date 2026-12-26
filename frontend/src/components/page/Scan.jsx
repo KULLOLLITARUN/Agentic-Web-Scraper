@@ -32,7 +32,7 @@ export default function Scan({ viewport }) {
   return (
     <div ref={ref} className="absolute inset-x-0 top-6 h-0.5 bg-pencil pointer-events-none" aria-hidden="true">
       <div className="absolute inset-x-0 bottom-0.5 h-16 bg-gradient-to-t from-pencil/10 to-transparent" />
-      <span className="absolute right-2 -top-[19px] px-1 rounded-sm bg-surface font-mono text-[11px] font-medium text-pencil">reading</span>
+      <span className="absolute right-2 -top-[19px] px-1 rounded-xs bg-surface font-mono text-[11px] font-medium text-pencil">reading</span>
     </div>
   );
 }
