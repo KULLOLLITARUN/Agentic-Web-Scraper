@@ -3,11 +3,11 @@ import { DEFAULT_CONFIG, MAX_CHARS, MIN_CHARS } from '../../lib/config.js';
 import { HOSTED } from '../../lib/hosted.js';
 import Modal from './Modal.jsx';
 
-// Keep the ids in sync with MODELS in scraper/brain.py; only the labels are shown.
+// The ids are CHOICES in scraper/brain.py, which knows the models behind them.
 const MODELS = [
-  { id: 'openai/gpt-oss-120b', label: 'Best quality' },
-  { id: 'openai/gpt-oss-20b', label: 'Faster' },
-  { id: 'qwen/qwen3.8-27b', label: 'Alternative' },
+  { id: 'best', label: 'Best quality' },
+  { id: 'fast', label: 'Faster' },
+  { id: 'other', label: 'Alternative' },
 ];
 
 function Field({ label, hint, children }) {

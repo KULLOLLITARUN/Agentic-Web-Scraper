@@ -58,8 +58,12 @@ test('a run saved before the form kept its words still opens', () => {
 test('old settings are brought up to date once', () => {
   const old = migrate({ model: 'qwen/qwen3.8-27b', maxChars: 12000, backendUrl: 'http://localhost:8000' });
   assert.deepEqual(old, { model: '', maxChars: 40000, backendUrl: 'http://localhost:8001' });
-  const chosen = { version: 4, model: 'qwen/qwen3.8-27b', maxChars: 12000, backendUrl: 'http://localhost:8000' };
+  const chosen = { version: 5, model: 'some-model', maxChars: 12000, backendUrl: 'http://localhost:8000' };
   assert.deepEqual(migrate(chosen), chosen);
+  // A model picked by the provider's name becomes the choice it stood for; one we don't know is kept.
+  assert.equal(migrate({ version: 4, model: 'openai/gpt-oss-20b' }).model, 'fast');
+  assert.equal(migrate({ version: 4, model: 'some-model' }).model, 'some-model');
+  assert.deepEqual(migrate({ version: 4 }), { version: 4 });
 });
 
 test('filtering needs every word; sorting puts empty values last both ways', () => {
@@ -150,6 +154,7 @@ test('an error names what failed, and advice never repeats the message', () => {
   assert.equal(errorHeading({ step: 'fetch', message: 'Failed to fetch' }), "The backend didn't answer.");
   assert.match(suggestions({ step: 'fetch', message: 'Failed to fetch' })[0], /start\.bat/);
   assert.deepEqual(suggestions({ step: 'infer', message: "The AI service's usage limit was reached. Try again in a minute." }), []);
+  assert.deepEqual(suggestions({ step: 'infer', message: "The AI service doesn't know this model or address. Check MARKPULL_AI_URL and MARKPULL_AI_MODELS in .env." }), []);
   assert.match(suggestions({ step: 'fetch', message: 'There are no saved selectors for this site' })[0], /Hybrid/);
   assert.equal(suggestions({ step: 'infer', message: 'Odd' }).length, 1);
 });
