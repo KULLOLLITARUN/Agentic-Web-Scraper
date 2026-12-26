@@ -31,7 +31,7 @@ export function suggestions({ step, message }) {
     ];
   }
   // These messages already say what to do.
-  if (oldBackend(message) || badCertificate(message) || /usage limit|rate limit|too many requests|server is busy/.test(m)) return [];
+  if (oldBackend(message) || badCertificate(message) || /usage limit|out of credit|markpull_ai_|rate limit|too many requests|server is busy/.test(m)) return [];
   if (noAnswer(message)) {
     return [HOSTED
       ? "Couldn't reach the server. Check your connection and try again in a moment."

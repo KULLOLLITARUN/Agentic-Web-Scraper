@@ -67,11 +67,11 @@ class ScrapeRequest(BaseModel):
     )
     model: str | None = Field(
         default=None,
-        description="Preferred Groq model, tried before the failover pool. Defaults to the pool order.",
+        description="The model tried first: 'best', 'fast' or 'other' (the first, second or third of the server's models), or a model's name. The rest are backups.",
     )
     api_key: str | None = Field(
         default=None,
-        description="Groq API key override. Defaults to GROQ_API_KEY from the server environment.",
+        description="Key for the AI service. Defaults to the one in the server's environment.",
     )
     max_chars: int | None = Field(
         default=None,

@@ -9,7 +9,6 @@ import asyncio
 import json
 import logging
 import os
-import re
 import sys
 import time
 from pathlib import Path
@@ -36,40 +35,39 @@ load_dotenv()
 
 from api import limits  # noqa: E402
 from api.models import ScrapeRequest, ScrapeResponse, SelectorStatus, SelectorStatusRequest  # noqa: E402
+from scraper.brain import error_kind, hide_names, key_setting, server_keys  # noqa: E402
 from scraper.pipeline import ScraperPipeline  # noqa: E402
 from scraper.public import is_public  # noqa: E402
 from scraper.robots import RobotsDisallowed  # noqa: E402
 from scraper.wrapper import WrapperStore  # noqa: E402
 
-import groq  # noqa: E402
-
-# Model ids and account ids never reach the UI ("model `openai/gpt-oss-120b`
-# in organization `org_...`" is in Groq's rate-limit messages).
-_MODEL_ID_RE = re.compile(r"`?\b(?:openai/|qwen/|meta-llama/)?(?:gpt-oss|qwen|llama)\b[\w.\-/]*`?", re.IGNORECASE)
-_ORG_RE = re.compile(r"\s*in organization `?org_\w+`?", re.IGNORECASE)
-
 
 def public_error(error: Exception) -> str:
     """A message for the UI: plain words, without model names or account ids."""
-    if isinstance(error, (groq.RateLimitError,)) or (
-        isinstance(error, groq.APIStatusError) and error.status_code == 413
-    ):
+    kind = error_kind(error)
+    if kind == "credit":
+        return "The AI service says this account is out of credit. Add credit there, or use another key."
+    if kind == "limit":
         return ("The AI service's usage limit was reached. Try again in a minute; "
                 "the daily limit resets over the day.")
-    if isinstance(error, (groq.AuthenticationError, groq.PermissionDeniedError)):
+    if kind == "key":
         if is_public():  # a visitor's own key: there is no server .env for them to check
             return "The AI service rejected your key. Check the key in Settings."
-        return "The AI service rejected the API key. Check GROQ_API_KEY in .env, or the key in Settings."
-    if isinstance(error, groq.APIConnectionError):
-        return "Couldn't reach the AI service. Check the internet connection and try again."
-    if isinstance(error, groq.APIError):
+        return f"The AI service rejected the API key. Check {key_setting()} in .env, or the key in Settings."
+    if kind == "connection":
+        where = "the internet connection" if key_setting() == "GROQ_API_KEY" or is_public() else "MARKPULL_AI_URL in .env"
+        return f"Couldn't reach the AI service. Check {where} and try again."
+    if kind == "setup" and not is_public():
+        return "The AI service doesn't know this model or address. Check MARKPULL_AI_URL and MARKPULL_AI_MODELS in .env."
+    if kind:
+        if key_setting() != "GROQ_API_KEY" and not is_public():  # their own choice of service: its words help set it up
+            return f"The AI service returned an error: {hide_names(str(error))[:300]}"
         return "The AI service returned an error. Try again in a moment."
     if is_public() and not isinstance(error, (RuntimeError, ValueError, RobotsDisallowed)):
         # Browser and library errors carry file paths and call logs; visitors get plain words.
         return ("The page could not be read. The site may be down or blocking automated visitors, "
                 "or the address may be wrong.")
-    message = _ORG_RE.sub("", str(error))
-    return _MODEL_ID_RE.sub("the AI model", message)
+    return hide_names(str(error))
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -90,7 +88,7 @@ app = FastAPI(
 )
 
 # Only the local frontend (any port) may call the API from a browser, so a
-# website the user happens to visit can't run scrapes on their Groq key.
+# website the user happens to visit can't run scrapes on their AI key.
 # A deployed frontend is added with CORS_ORIGINS (comma-separated).
 LOCAL_ORIGIN_REGEX = r"https?://(localhost|127\.0\.0\.1)(:\d+)?"
 
@@ -114,10 +112,10 @@ if is_public():
         logging.getLogger(__name__).warning(
             "MARKPULL_PUBLIC is on but CORS_ORIGINS has no https address: no website can call this server."
         )
-    if os.environ.get("GROQ_API_KEY"):
+    for name in server_keys():
         logging.getLogger(__name__).warning(
-            "MARKPULL_PUBLIC is on and GROQ_API_KEY is set. It is never used for visitors' requests "
-            "(they must bring their own key); remove it from this server."
+            "MARKPULL_PUBLIC is on and %s is set. It is never used for visitors' requests "
+            "(they must bring their own key); remove it from this server.", name
         )
 
 app.add_middleware(

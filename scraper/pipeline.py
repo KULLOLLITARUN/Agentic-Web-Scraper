@@ -83,7 +83,7 @@ class ScraperPipeline:
 
     * :class:`~scraper.navigator.Navigator` — renders the page in a headless browser.
     * :class:`~scraper.distiller.Distiller` — converts HTML to clean plain text.
-    * :class:`~scraper.brain.Brain` — sends text + schema to the Groq LLM.
+    * :class:`~scraper.brain.Brain` — sends text + schema to the AI model.
     * :class:`~scraper.validator.Validator` — validates the JSON and feeds errors
       back into the LLM for automatic correction.
 
@@ -176,7 +176,7 @@ class ScraperPipeline:
 
         1. **Navigator** — fetch the fully-rendered HTML.
         2. **Distiller** — strip noise and produce clean text.
-        3. **Brain** — ask the Groq LLM to extract JSON matching the schema.
+        3. **Brain** — ask the AI model to extract JSON matching the schema.
         4. **Validator** — parse and validate the JSON; on failure, feed the
            error back to the LLM and retry (up to *max_retries* times).
 
@@ -747,7 +747,7 @@ class ScraperPipeline:
         *part* is ``(number, total)`` for one part of a long page; a part may
         have no items, so an empty list is accepted then.
         """
-        logger.info("[3/5] Brain: Sending to Groq LLM")
+        logger.info("[3/5] Brain: Sending to the AI model")
         previous_error: str | None = None
         last_error = ""
         part_info = {"part": part[0], "parts": part[1]} if part else {}

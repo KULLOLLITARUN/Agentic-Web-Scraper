@@ -5,12 +5,15 @@ import { CEILINGS, HOSTED, limitChars } from './hosted.js';
 import { loadJson, saveJson } from './storage.js';
 
 const KEY = 'ai_scraper_config';
-const VERSION = 4;
+const VERSION = 5;
 
 export const MIN_CHARS = 1000;
 export const MAX_CHARS = HOSTED ? CEILINGS.maxChars : 200000;
 
 export const DEFAULT_CONFIG = { apiKey: '', model: '', backendUrl: DEFAULT_BACKEND_URL, maxChars: 40000 };
+
+// Until version 5 the model was saved under the AI provider's own name.
+const OLD_MODELS = { 'openai/gpt-oss-120b': 'best', 'openai/gpt-oss-20b': 'fast', 'qwen/qwen3.8-27b': 'other' };
 
 /** Settings saved by an older version of the app, brought up to date. */
 export function migrate(saved) {
@@ -24,6 +27,7 @@ export function migrate(saved) {
   if (version < 4 && /^https?:\/\/(localhost|127\.0\.0\.1):8000\/?$/.test(next.backendUrl || '')) {
     next.backendUrl = next.backendUrl.replace(':8000', ':8001');
   }
+  if (version < 5 && OLD_MODELS[next.model]) next.model = OLD_MODELS[next.model];
   return next;
 }
 

@@ -2,7 +2,11 @@
 brain.py
 ~~~~~~~~
 AI extraction engine — turns distilled website text into structured JSON.
-Equipped with multi-model auto-failover to handle Groq rate limits.
+Equipped with multi-model auto-failover to handle rate limits.
+
+Everything that depends on the AI provider lives here. Groq is the default; any
+service with the same kind of API (OpenAI's "chat completions") can be used
+instead, through the MARKPULL_AI_* settings read by :func:`provider`.
 """
 
 import asyncio
@@ -10,9 +14,12 @@ import json
 import os
 import re
 import logging
+from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import groq
 from groq import AsyncGroq
+from groq.types.chat import ChatCompletion
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +41,17 @@ MODELS = [
     "openai/gpt-oss-20b",
     "qwen/qwen3.8-27b"
 ]
+
+GROQ_URL = "https://api.groq.com/openai/v1"
+
+# For any other provider. Its limits are not known, so the output cap is fixed
+# (MARKPULL_AI_MAX_TOKENS changes it), and a model on your own PC may be slow.
+OTHER_MAX_TOKENS = 8000
+OTHER_TIMEOUT = 300.0
+
+# What a request may ask for instead of a model's name, so that the app needs to
+# know no names: a place in the list of models.
+CHOICES = ("best", "fast", "other")
 
 # Output token caps. Groq's free tier allows 8,000 tokens per minute per
 # model, and it sometimes rejects a request (413) when prompt + max_tokens
@@ -86,6 +104,11 @@ LIST_KEY = "items"
 # Error codes meaning "this particular model can't be used" — worth failing over.
 MODEL_ERROR_CODES = {"model_not_found", "model_decommissioned", "model_not_active"}
 
+# Some models write their thinking into the reply before the answer.
+_THINKING_RE = re.compile(r"^\s*<think>.*?</think>\s*", re.DOTALL)
+# And some put the JSON in a code block, even when held to a schema.
+_CODE_BLOCK_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*(?:```)?$", re.DOTALL)
+
 
 class InputTooLargeError(RuntimeError):
     """The text is too long to send in one request, even with the smallest reply allowed.
@@ -96,22 +119,80 @@ class InputTooLargeError(RuntimeError):
     """
 
 
+@dataclass(frozen=True)
+class Provider:
+    """The AI service requests go to."""
+
+    url: str
+    key: str | None
+    #: The .env setting the key comes from, named in messages.
+    key_setting: str
+    #: The first is tried first; the rest are backups.
+    models: tuple[str, ...]
+    is_groq: bool
+    max_tokens: int = OTHER_MAX_TOKENS
+
+
+def provider() -> Provider:
+    """The provider the environment asks for: Groq, unless MARKPULL_AI_URL names another.
+
+    A Groq key is never sent to another service: that one's key is MARKPULL_AI_KEY,
+    which can be left out for a model on your own PC.
+    """
+
+    def setting(name: str) -> str:
+        return os.environ.get(name, "").strip()
+
+    url = setting("MARKPULL_AI_URL").rstrip("/").removesuffix("/chat/completions")
+    key = setting("MARKPULL_AI_KEY") or None
+    models = tuple(name.strip() for name in setting("MARKPULL_AI_MODELS").split(",") if name.strip())
+
+    if not url:
+        if key:
+            raise ValueError("MARKPULL_AI_KEY is set without MARKPULL_AI_URL. Add the AI service's address in .env.")
+        return Provider(GROQ_URL, setting("GROQ_API_KEY") or None, "GROQ_API_KEY", models or tuple(MODELS), is_groq=True)
+
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("MARKPULL_AI_URL in .env must be a full address, such as https://api.example.com/v1.")
+    if not models:
+        raise ValueError("MARKPULL_AI_URL is set without MARKPULL_AI_MODELS. Add the name of the model to use in .env.")
+    max_tokens = setting("MARKPULL_AI_MAX_TOKENS") or str(OTHER_MAX_TOKENS)
+    if not max_tokens.isdecimal() or int(max_tokens) < 1:
+        raise ValueError("MARKPULL_AI_MAX_TOKENS in .env must be a whole number, such as 8000.")
+    return Provider(url, key, "MARKPULL_AI_KEY", models, is_groq=False, max_tokens=int(max_tokens))
+
+
 class Brain:
-    """Wraps the Groq API client to extract structured JSON from distilled text.
+    """Asks the AI provider to extract structured JSON from distilled text.
 
     Features automatic multi-model failover to prevent 429 Rate Limit errors.
     """
 
     def __init__(self, api_key: str | None = None, model: str | None = None) -> None:
-        api_key = api_key or os.environ.get("GROQ_API_KEY")
-        if not api_key:
+        self._provider = service = provider()
+        api_key = api_key or service.key
+        if not api_key and service.is_groq:
             raise ValueError(
                 "GROQ_API_KEY environment variable is not set. "
                 "Please export your Groq API key before running the scraper."
             )
-        self._client = AsyncGroq(api_key=api_key)
+        # The Groq package can talk to any address; the path is given with each request.
+        self._client = AsyncGroq(
+            api_key=api_key or "none",
+            base_url=service.url,
+            **({} if service.is_groq else {"timeout": OTHER_TIMEOUT}),
+        )
+        pool = list(service.models)
+        if model in CHOICES:
+            place = CHOICES.index(model)
+            model = pool[place] if place < len(pool) else None
         # A preferred model is tried first; the rest of the pool stays as failover.
-        self._models = [model] + [m for m in MODELS if m != model] if model else list(MODELS)
+        self._models = [model] + [m for m in pool if m != model] if model else pool
+        # How another provider wants its requests, learned from what it refuses.
+        self._token_param = "max_tokens"
+        self._send_temperature = True
+        self._no_schema: set[str] = set()
         #: True when the last reply stopped at the output token limit
         #: (``finish_reason == "length"``), so its JSON was cut off.
         self.truncated = False
@@ -185,7 +266,10 @@ class Brain:
 
         # Iterate through model pool with automatic failover
         for model_name in self._models:
-            token_budget = _token_budget(model_name, len(SYSTEM_PROMPT) + len(user_prompt))
+            if self._provider.is_groq:
+                token_budget = _token_budget(model_name, len(SYSTEM_PROMPT) + len(user_prompt))
+            else:
+                token_budget = self._provider.max_tokens
 
             shrinks = 0
             waited = False
@@ -193,6 +277,10 @@ class Brain:
                 try:
                     content = await self._request(model_name, user_prompt, token_budget, schema)
                 except groq.APIError as e:
+                    if _error_code(e) == "context_length_exceeded":
+                        raise InputTooLargeError(
+                            "This part of the page is too long for the AI model to read in one request."
+                        ) from e
                     if not _should_failover(e):
                         # The same error would hit every model (bad key, bad request),
                         # so surface it instead of hiding it behind a failover.
@@ -235,7 +323,12 @@ class Brain:
                 logger.warning("Empty response from %s. Failing over to next model...", model_name)
                 break
 
-        raise last_error or RuntimeError("All models in the extraction pool exhausted.")
+        if last_error:
+            raise last_error
+        raise RuntimeError("The AI service gave no usable answer. " + (
+            "Try again in a moment." if self._provider.is_groq
+            else "Check MARKPULL_AI_URL (it often ends in /v1) and MARKPULL_AI_MODELS in .env."
+        ))
 
     async def _request(
         self, model_name: str, user_prompt: str, token_budget: int, schema: dict | None = None
@@ -249,8 +342,12 @@ class Brain:
         the run.
         """
         logger.info("Attempting extraction with model %s (budget=%d tokens)...", model_name, token_budget)
-        options = _model_options(model_name)
-        use_schema = schema is not None and model_name.startswith(SCHEMA_MODEL_PREFIXES)
+        if self._provider.is_groq:
+            options = _model_options(model_name)
+            use_schema = schema is not None and model_name.startswith(SCHEMA_MODEL_PREFIXES)
+        else:  # not known in advance, so it is tried once
+            options = {}
+            use_schema = schema is not None and model_name not in self._no_schema
         if use_schema:
             options["response_format"] = {
                 "type": "json_schema",
@@ -261,8 +358,8 @@ class Brain:
             try:
                 response = await self._create(model_name, user_prompt, token_budget, options)
                 break
-            except groq.BadRequestError as e:
-                if not use_schema or _error_code(e) in MODEL_ERROR_CODES:
+            except (groq.BadRequestError, groq.UnprocessableEntityError) as e:
+                if not use_schema or _error_code(e) in MODEL_ERROR_CODES | {"context_length_exceeded"}:
                     raise
                 if attempt < attempts and _error_code(e) == SCHEMA_RETRY_CODE:
                     logger.warning("%s: schema output refused (attempt %d of %d); trying it again.", model_name, attempt, attempts)
@@ -271,9 +368,15 @@ class Brain:
                 use_schema = False
                 options.pop("response_format")
                 response = await self._create(model_name, user_prompt, token_budget, options)
+                self._no_schema.add(model_name)
                 break
+        if not getattr(response, "choices", None):  # an error page or note sent as a normal answer
+            logger.warning("%s: the reply holds no answer: %.200s", model_name, response)
+            self.truncated = False
+            return ""
         choice = response.choices[0]
-        content = (choice.message.content or "").strip()
+        content = _THINKING_RE.sub("", choice.message.content or "").strip()
+        content = _CODE_BLOCK_RE.sub(r"\1", content)
         usage = getattr(response, "usage", None)
         if usage is not None:
             logger.info(
@@ -287,16 +390,36 @@ class Brain:
         return _unwrap_list(content) if use_schema and schema_is_list(schema) else content
 
     async def _create(self, model_name: str, user_prompt: str, token_budget: int, options: dict):
-        return await self._client.chat.completions.create(
-            model=model_name,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_prompt},
-            ],
-            temperature=0.3,
-            max_tokens=token_budget,
-            **options,
-        )
+        while True:
+            body = {
+                "model": model_name,
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": user_prompt},
+                ],
+                self._token_param: token_budget,
+                **({"temperature": 0.3} if self._send_temperature else {}),
+                **options,
+            }
+            try:
+                return await self._client.post("/chat/completions", body=body, cast_to=ChatCompletion)
+            except groq.BadRequestError as e:
+                if not self._adapt(e):
+                    raise
+                logger.info("%s refused an option (%s); asking again without it.", model_name, e)
+
+    def _adapt(self, error: groq.BadRequestError) -> bool:
+        """Change how requests are written when another provider refuses an option; False if nothing is left to change."""
+        if self._provider.is_groq:
+            return False
+        said = str(error)
+        if "max_completion_tokens" in said and self._token_param == "max_tokens":
+            self._token_param = "max_completion_tokens"  # the newer name of the same limit
+            return True
+        if "temperature" in said and self._send_temperature:
+            self._send_temperature = False
+            return True
+        return False
 
     @property
     def preferred_model(self) -> str:
@@ -376,9 +499,56 @@ def _model_options(model_name: str) -> dict:
     return {}
 
 
+# Model ids and account ids never reach the UI ("model `openai/gpt-oss-120b`
+# in organization `org_...`" is in Groq's rate-limit messages).
+_MODEL_ID_RE = re.compile(r"`?\b(?:openai/|qwen/|meta-llama/)?(?:gpt-oss|qwen|llama)\b[\w.\-/]*`?", re.IGNORECASE)
+_ORG_RE = re.compile(r"\s*in organization `?org_\w+`?", re.IGNORECASE)
+
+
+def hide_names(message: str) -> str:
+    """*message* without model names or account ids."""
+    for name in os.environ.get("MARKPULL_AI_MODELS", "").split(","):
+        if name.strip():
+            message = re.sub(rf"(?<![\w-]){re.escape(name.strip())}(?![\w-])", "the AI model", message)
+    return _MODEL_ID_RE.sub("the AI model", _ORG_RE.sub("", message))
+
+
+def error_kind(error: Exception) -> str | None:
+    """What went wrong with the AI service, or None when *error* didn't come from it.
+
+    ``credit``, ``limit``, ``key``, ``setup`` (an unknown model or address),
+    ``connection`` or ``other``.
+    """
+    if not isinstance(error, groq.APIError):
+        return None
+    status = getattr(error, "status_code", None)
+    if status == 402 or _error_code(error) == "insufficient_quota":
+        return "credit"
+    if status in (413, 429):
+        return "limit"
+    if status in (401, 403):
+        return "key"
+    if status == 404 or _error_code(error) in MODEL_ERROR_CODES:
+        return "setup"
+    if isinstance(error, groq.APIConnectionError):
+        return "connection"
+    return "other"
+
+
+def key_setting() -> str:
+    """The .env setting that holds the server's key."""
+    return "MARKPULL_AI_KEY" if os.environ.get("MARKPULL_AI_URL", "").strip() else "GROQ_API_KEY"
+
+
+def server_keys() -> list[str]:
+    """The .env settings that hold a key right now."""
+    return [name for name in ("GROQ_API_KEY", "MARKPULL_AI_KEY") if os.environ.get(name, "").strip()]
+
+
 def _error_code(error: groq.APIError) -> str:
     """Return the API error code (e.g. ``model_not_found``) if the body has one."""
-    body = error.body if isinstance(error.body, dict) else {}
+    body = error.body[0] if isinstance(error.body, list) and error.body else error.body  # Gemini sends a list
+    body = body if isinstance(body, dict) else {}
     inner = body.get("error") if isinstance(body.get("error"), dict) else body
     return str(inner.get("code") or "")
 
@@ -435,10 +605,11 @@ def _should_failover(error: groq.APIError) -> bool:
     Rate limits, oversized requests, server errors and network problems are
     specific to one model or moment, so the next model is worth trying. A bad
     API key or a malformed request fails the same way on every model, except
-    when the problem is this model itself (missing or decommissioned).
+    when the problem is this model itself (missing or decommissioned; some
+    services say so with a bare 404).
     """
     if isinstance(error, (groq.AuthenticationError, groq.PermissionDeniedError)):
         return False
-    if isinstance(error, (groq.BadRequestError, groq.NotFoundError, groq.UnprocessableEntityError)):
+    if isinstance(error, (groq.BadRequestError, groq.UnprocessableEntityError)):
         return _error_code(error) in MODEL_ERROR_CODES
     return True

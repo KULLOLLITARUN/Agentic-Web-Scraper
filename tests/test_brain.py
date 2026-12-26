@@ -37,6 +37,10 @@ class FakeCompletions:
             return reply(*outcome)
         return reply(outcome)
 
+    async def post(self, path, *, body, cast_to):
+        assert path == "/chat/completions"
+        return await self.create(**body)
+
 
 @pytest.fixture(autouse=True)
 def no_sleep(monkeypatch):
@@ -49,7 +53,7 @@ def no_sleep(monkeypatch):
 def make_brain(outcomes, **kwargs):
     b = Brain(api_key="test-key", **kwargs)
     fake = FakeCompletions(outcomes)
-    b._client = SimpleNamespace(chat=SimpleNamespace(completions=fake))
+    b._client = fake
     return b, fake
 
 

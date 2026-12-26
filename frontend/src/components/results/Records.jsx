@@ -29,7 +29,7 @@ export function Cards({ entries, cols, titleCol, formats, focus, missed, link, u
       {entries.map(({ row, i }, order) => (
         // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- the number inside is the button
         <article key={i} data-record={i} {...link(i)} style={{ '--i': order }}
-          className={`rise bg-surface border rounded-sm px-3 pt-2 pb-2.5 transition-colors cursor-pointer ${focus === i ? 'border-fg bg-hl/10' : 'border-line hover:border-fg'}`}>
+          className={`record-card rise bg-surface border rounded-sm px-3 pt-2 pb-2.5 transition-colors cursor-pointer ${focus === i ? 'border-fg bg-hl/10' : 'border-line hover:border-fg'}`}>
           <div className="flex items-center justify-between gap-2 text-xs h-6">
             <RecordNo i={i} prefix="No. " />
             {urlOf(row, i) && <OpenLink url={urlOf(row, i)} i={i} />}

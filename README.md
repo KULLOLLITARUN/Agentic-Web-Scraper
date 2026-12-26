@@ -89,7 +89,7 @@ Step by step:
  results + marks, streamed to the UI as they happen
 ```
 
-The model provider sits behind one module (`scraper/brain.py`). Today it's Groq (`openai/gpt-oss-120b`, with smaller backups); a short per-minute rate limit is waited out on the main model, and only longer limits fall back.
+The model provider sits behind one module (`scraper/brain.py`). By default it's Groq (`openai/gpt-oss-120b`, with smaller backups); a short per-minute rate limit is waited out on the main model, and only longer limits fall back. [Another AI service](#use-another-ai-service) can be set instead.
 
 ---
 
@@ -119,6 +119,23 @@ Both launchers (`start.bat`, `start-dev.ps1`) start the two servers together and
 - `MARKPULL_PYTHON`: the full path of the `python.exe` that has the requirements installed. Without it the launchers use the project's `.venv`, then the usual per-user Python 3.12 install, then the `py` launcher.
 
 - `MARKPULL_ALLOW_PRIVATE`: set to `1` to let the scraper open private addresses (`localhost`, `192.168.x.x`, a company intranet). The launchers set it, because on your own machine that is your choice. **Left unset (as on a hosted server), only public `http`/`https` addresses are scraped**: a visitor can't point the scraper at the server's own network or a cloud provider's metadata address, including through redirects or a page's own images and scripts. A host that answers differently on a second lookup (DNS rebinding) is caught too: each answer's real address is checked and a page that came from a private address is thrown away unread. A hosted server should still have no route to private services.
+
+### Use another AI service
+
+Groq is the default. To use another service with an OpenAI-style API, or a model running on your own PC, set these in `.env` and restart the backend:
+
+```bash
+MARKPULL_AI_URL=https://api.example.com/v1    # the service's base address
+MARKPULL_AI_KEY=your-key                      # leave out for a local model that needs none
+MARKPULL_AI_MODELS=main-model,backup-model    # tried in this order
+MARKPULL_AI_MAX_TOKENS=8000                   # optional: the longest answer to ask for
+```
+
+- Your `GROQ_API_KEY` is never sent to the other service. A key saved in the app's Settings is sent to whichever service is set, so clear or change it when you switch.
+- *AI quality* in Settings picks from your list: "Best quality" is the first model, "Faster" the second and "Alternative" the third.
+- If the service refuses a JSON schema, or an option such as the temperature, the request is made again without it.
+- A model on your own PC must be able to read long text: about 4,000 tokens of page per request, plus the answer. Ollama may cut long text without saying so; start it with `OLLAMA_CONTEXT_LENGTH=16384`.
+- Smaller models find fewer records. The results in [Checked on real sites](#checked-on-real-sites) are from Groq's `gpt-oss-120b`.
 
 The port can also be changed per browser in the app's Settings. The API accepts browser requests from `localhost` / `127.0.0.1` on any port; to host the app elsewhere, list its address in `.env` as `CORS_ORIGINS=https://your-site.example`.
 
