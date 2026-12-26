@@ -87,6 +87,27 @@ test("a record's title and link are picked from its fields", () => {
   assert.equal(itemUrl({ name: 'n' }), null);
 });
 
+const csvValue = (value) => toCsv([{ a: value }]).slice('"a"\n"'.length, -1);
+
+test('website text can not run as a formula in a CSV', () => {
+  for (const text of ['=1+1', '=HYPERLINK("http://bad.test","Click")', '+1+1', '-2+3', '@SUM(A1)', ' =1+1', '\t=1+1', '\rx', '\nx', '＝1+1', '-cmd|x', '--5']) {
+    assert.equal(csvValue(text), `'${text}`.replace(/"/g, '""'), JSON.stringify(text));
+  }
+  assert.equal(csvValue('+91 98765 43210'), "'+91 98765 43210");
+  assert.equal(csvValue('+1-800-555'), "'+1-800-555"); // Excel would work out the sum
+  assert.equal(csvValue('@name'), "'@name");
+  assert.equal(toCsv([{ '=1+1': 'x' }]), `"'=1+1"\n"x"`); // column names too
+  assert.equal(toCsv(['=1+1']), `"value"\n"'=1+1"`); // and plain lists
+});
+
+test('ordinary values are the same in a CSV', () => {
+  for (const text of ['-5', '+3.5', '-10%', '-1,200.50', '-', '5', '', 'a=b', 'well-known', 'me@x.test', 'Café ₹500', 'हिन्दी', '日本語', "'quoted'"]) {
+    assert.equal(csvValue(text), text);
+  }
+  assert.deepEqual([-5, 1.5, true, null, undefined].map(csvValue), ['-5', '1.5', 'true', '', '']);
+  assert.equal(csvValue(['=1+1']), '[""=1+1""]'); // a list starts with [, which is never a formula
+});
+
 test('CSV quotes what needs it and keeps every column', () => {
   assert.equal(toCsv([{ a: 'x "y", z', b: 1 }, { c: ['p', 'q'] }]), '"a","b","c"\n"x ""y"", z","1",""\n"","","[""p"",""q""]"');
   assert.equal(toCsv(['one', 'two']), '"value"\n"one"\n"two"');

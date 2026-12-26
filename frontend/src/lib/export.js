@@ -31,8 +31,16 @@ export function columnsOf(rows) {
 /** Rows as objects: a list of plain values becomes one "value" column. */
 const asRecords = (rows) => (rows.every((r) => r && typeof r === 'object' && !Array.isArray(r)) ? rows : rows.map((value) => ({ value })));
 
+// A spreadsheet runs CSV text that starts like this as a formula (some versions
+// take the full-width signs too), and a page can hold any text.
+const FORMULA = /^(\s*[=+\-@＝＋－＠]|[\t\r\n])/;
+// "-5", "+3.5", "-1,200.50", "-10%" and a lone "-" mean what they say.
+const PLAIN = /^\s*([+-]?\d[\d,]*(\.\d+)?%?|-)\s*$/;
+/** Website text with a ' in front when a spreadsheet would run it, so it is shown as text. */
+const asText = (text) => (FORMULA.test(text) && !PLAIN.test(text) ? `'${text}` : text);
+
 function csvCell(v) {
-  const text = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+  const text = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : typeof v === 'string' ? asText(v) : String(v);
   return `"${text.replace(/"/g, '""')}"`;
 }
 
@@ -42,8 +50,10 @@ export function toCsv(data) {
   return [cols, ...rows.map((r) => cols.map((c) => r[c]))].map((line) => line.map(csvCell).join(',')).join('\n');
 }
 
+const BOM = '\uFEFF'; // tells Excel the file is UTF-8, so é, ₹ and other scripts are read right
+
 export function downloadCsv(data) {
-  if (toRows(data).length) download(`scrape-${stamp()}.csv`, toCsv(data), 'text/csv;charset=utf-8');
+  if (toRows(data).length) download(`scrape-${stamp()}.csv`, BOM + toCsv(data), 'text/csv;charset=utf-8');
 }
 
 export function downloadXlsx(data) {

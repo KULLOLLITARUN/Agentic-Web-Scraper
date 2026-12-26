@@ -45,7 +45,7 @@ Type a sentence: **From** `books.toscrape.com` **get** `every book with its titl
 - **Pages that move.** JavaScript-heavy sites are rendered in Chromium; the page is scrolled for lazy content, cookie banners are dismissed, and *Load more* / *Show more* buttons are pressed (up to 3 times by default).
 - **Many pages.** Follow "next page" links for up to 10 pages and get one combined list.
 - **Long pages.** Long text is read in overlapping parts and merged. If the model stops before the end of a list (it can skip a run of look-alike items), the rest of the page is read again.
-- **Work with the results.** Filter and sort any field; export CSV, Excel (.xlsx) or JSON. Exports follow the filter and sort.
+- **Work with the results.** Filter and sort any field; export CSV, Excel (.xlsx) or JSON. Exports follow the filter and sort. In a CSV, text that a spreadsheet would run as a formula (it starts with `=`, `+`, `-` or `@`) gets a `'` in front, and the file starts with a UTF-8 marker (read it with `utf-8-sig` in Python); Excel and JSON files hold the exact text.
 - **Come back to it.** Run history (last 25 runs) and saved requests you can run again in one click, both kept in your browser.
 - **Polite and cheap.** Reads each site's `robots.txt` and stops if the page is disallowed. Reading the same page text for the same fields again reuses the saved answer instead of spending model tokens. Answers that came with a warning are never saved.
 - **Honest about gaps.** Notes say when text was cut off, the model's reply hit its length limit, a backup model answered, or a page came back with far fewer records than the others.
