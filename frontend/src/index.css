@@ -209,6 +209,15 @@ html:has(dialog[open]) {
   animation: rise 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   animation-delay: calc(min(var(--i, 0), 20) * 22ms);
 }
+/* Far down a long list nobody sees it, and hundreds at once make scrolling jerky. */
+.rise:nth-child(n + 41) {
+  animation: none;
+}
+/* A card that is scrolled out of view is not drawn; until it has been, it counts as this high. */
+.record-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 130px;
+}
 @keyframes rise {
   from {
     opacity: 0;
