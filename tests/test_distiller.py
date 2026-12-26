@@ -239,3 +239,19 @@ def test_a_link_with_more_than_the_cut_text_keeps_its_other_text():
     html = '<a href="/b" title="A Light in the Attic"><b>New</b> A Light in the ...</a>'
 
     assert lines(Distiller().distill(html)) == ["New", "A Light in the ...", "[A Light in the Attic]"]
+
+
+@pytest.mark.parametrize("markdown", [False, True])
+def test_a_label_that_is_data_for_programs_is_left_out(markdown):
+    code = "ctx_ver=Z39.88-2004&amp;rft_val_fmt=info%3Aofi%2Ffmt&amp;rft.genre=article&amp;rft.date="
+    text = Distiller().distill(f'<p>Census 2026<span title="{code}"></span> next</p>', markdown=markdown)
+
+    assert "Census 2026" in text and "next" in text
+    assert "ctx_ver" not in text and "[" not in text
+
+
+@pytest.mark.parametrize("label", [
+    "Research & development = growth", "Q&A", "E=mc2", "R&D=yes", "Rating: 4 out of 5", "size=XL", "Tom & Jerry",
+])
+def test_a_label_in_words_is_kept_even_with_signs_in_it(label):
+    assert f"[{label}]" in Distiller().distill(f'<span title="{label.replace("&", "&amp;")}">x</span>')
