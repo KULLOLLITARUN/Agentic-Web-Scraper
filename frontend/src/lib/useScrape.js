@@ -2,7 +2,7 @@ import { useCallback, useReducer, useRef } from 'react';
 import { DEFAULT_BACKEND_URL } from './backend.js';
 import { isKeyMissing, seconds } from './hosted.js';
 import { readNdjson } from './ndjson.js';
-import { STEPS, initial, reducer } from './scrapeState.js';
+import { STEPS, initial, partialResult, reducer } from './scrapeState.js';
 
 /** The error to show for a response that isn't a stream of events. */
 async function refusal(response, base) {
@@ -62,10 +62,22 @@ export function useScrape() {
     const controller = new AbortController();
     abortRef.current = controller;
     const maxPages = params.expectList ? params.maxPages : 1;
+    const startedAt = performance.now();
+    const events = [];
     let step = 'fetch';
+    const finish = (result) => {
+      dispatch({ type: 'done', result });
+      onDone?.(result);
+    };
+    /** Keep what the finished pages gave when the run ends early; false when there is nothing to keep. */
+    const keepFinished = (why) => {
+      const result = partialResult(events, (performance.now() - startedAt) / 1000, why);
+      if (result) finish(result);
+      return Boolean(result);
+    };
     dispatch({
       type: 'start',
-      now: performance.now(),
+      now: startedAt,
       request: { url: params.url, schema: params.schema, maxPages, browser: params.browser },
     });
 
@@ -86,6 +98,7 @@ export function useScrape() {
           continue;
         }
         if (event.type === 'step' && event.step !== 'done') step = event.step;
+        events.push(event);
         dispatch({ type: 'event', event });
       }
 
@@ -94,16 +107,16 @@ export function useScrape() {
         step = final.step;
         throw new Error(final.message || 'Scrape failed.');
       }
-      const result = toResult(final);
-      dispatch({ type: 'done', result });
-      onDone?.(result);
+      finish(toResult(final));
     } catch (err) {
       if (err.name === 'AbortError') {
         // Closing the stream also stops the scrape on the backend. A run stopped
         // because a new one started must not touch the new one's state.
-        if (abortRef.current === controller) dispatch({ type: 'cancel' });
+        if (abortRef.current !== controller) return;
+        if (!keepFinished((pages) => `You stopped the run after page ${pages}, so later pages weren't read.`)) dispatch({ type: 'cancel' });
         return;
       }
+      if (keepFinished((pages) => `Stopped after page ${pages}: ${err.message || 'the scrape failed'}`)) return;
       dispatch({
         type: 'error',
         now: performance.now(),

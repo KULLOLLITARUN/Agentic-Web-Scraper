@@ -132,3 +132,10 @@ test('an error names what failed, and advice never repeats the message', () => {
   assert.match(suggestions({ step: 'fetch', message: 'There are no saved selectors for this site' })[0], /Hybrid/);
   assert.equal(suggestions({ step: 'infer', message: 'Odd' }).length, 1);
 });
+
+test('a run stopped early says why, by you or by a problem', () => {
+  const [mine] = groupNotes(["You stopped the run after page 3, so later pages weren't read."]);
+  assert.deepEqual([mine.title, mine.summary, mine.details], ['Stopped early', "You stopped the run after page 3, so later pages weren't read.", []]);
+  const [broken] = groupNotes(['Stopped after page 2: Lost connection to the backend before the scrape finished.']);
+  assert.deepEqual([broken.title, broken.details.length], ['Stopped early', 1]);
+});

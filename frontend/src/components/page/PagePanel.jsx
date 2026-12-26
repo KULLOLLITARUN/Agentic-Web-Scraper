@@ -32,9 +32,12 @@ function Page({ state, focus, flash, onFocus, onPick }) {
   // A record picked in the results is shown on its own page.
   const focusPage = focus == null ? null : Number(Object.keys(marks).find((n) => marks[n].some((b) => b.i === focus))) || null;
   const [lastFocusPage, setLastFocusPage] = useState(null);
+  const [before, setBefore] = useState(null); // what was picked before a record was
   if (focusPage !== lastFocusPage) {
     setLastFocusPage(focusPage);
+    if (focusPage && !lastFocusPage) setBefore(picked);
     if (focusPage) setPicked(focusPage);
+    else if (running) setPicked(before); // let go of the record: follow the run again
   }
 
   const shown = picked ?? (running ? live : taken[0] ?? live);

@@ -55,6 +55,7 @@ const th = 'sticky top-0 z-10 bg-surface font-medium text-xs text-faint px-2.5 p
 const td = 'px-2.5 py-2 border-b border-line align-top';
 const ARROW = { 1: '↑', '-1': '↓' };
 
+/** Without `onSort` the headings are plain text. */
 export function Table({ entries, cols, formats, sort, onSort, focus, missed, link, urlOf }) {
   return (
     <table className="w-full text-[13px] bg-surface border-separate border-spacing-0">
@@ -64,10 +65,12 @@ export function Table({ entries, cols, formats, sort, onSort, focus, missed, lin
           {cols.map((c) => {
             const dir = sort?.key === c ? sort.dir : 0;
             return (
-              <th key={c} aria-sort={dir ? (dir === 1 ? 'ascending' : 'descending') : 'none'} className={`${th} ${formats[c] ? 'text-right' : 'text-left'}`}>
-                <button type="button" onClick={() => onSort(nextSort(sort, c))} className={`rounded-sm transition-colors hover:text-fg ${dir ? 'text-fg' : ''}`} title="Sort by this column">
-                  {fieldLabel(c)}{dir !== 0 && <span className="font-mono"> {ARROW[dir]}</span>}
-                </button>
+              <th key={c} aria-sort={dir ? (dir === 1 ? 'ascending' : 'descending') : onSort && 'none'} className={`${th} ${formats[c] ? 'text-right' : 'text-left'}`}>
+                {onSort ? (
+                  <button type="button" onClick={() => onSort(nextSort(sort, c))} className={`rounded-sm transition-colors hover:text-fg ${dir ? 'text-fg' : ''}`} title="Sort by this column">
+                    {fieldLabel(c)}{dir !== 0 && <span className="font-mono"> {ARROW[dir]}</span>}
+                  </button>
+                ) : fieldLabel(c)}
               </th>
             );
           })}

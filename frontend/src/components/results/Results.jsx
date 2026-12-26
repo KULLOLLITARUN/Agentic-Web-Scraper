@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { columnsOf, fillRate, toRows } from '../../lib/export.js';
 import { fieldLabel, itemUrl, numberFormats, recordNo, titleKey } from '../../lib/records.js';
+import { canHover, useRecordLinks } from '../../lib/useRecordLinks.js';
 import { view as arrange } from '../../lib/view.js';
 import Segmented from '../Segmented.jsx';
 import Count from './Count.jsx';
@@ -11,8 +12,6 @@ import { Cards, NOT_MARKED, Table } from './Records.jsx';
 const LAYOUTS = [{ id: 'cards', text: 'Cards' }, { id: 'table', text: 'Table' }, { id: 'json', text: 'JSON' }];
 const MANY = 20; // more records than this start as a table
 const control = 'h-8 bg-surface border border-line2 rounded-md text-[13px] transition-colors hover:border-fg focus:border-fg';
-
-const canHover = () => window.matchMedia('(hover: hover)').matches;
 
 const Stat = ({ value, children }) => <span><b className="font-mono font-medium text-fg">{value}</b> {children}</span>;
 
@@ -61,28 +60,15 @@ export default function Results({ state, onRerun, onOpenSettings, focus, onFocus
     const names = columnsOf(all);
     return { rows: all, cols: names, titleCol: titleKey(names, all), formats: numberFormats(all, names) };
   }, [result]);
-  const placed = useMemo(() => new Map(Object.values(marks).flat().map((box) => [box.i, box])), [marks]);
+  const { placed, missed, link } = useRecordLinks({ marks, onFocus, onPick });
 
   const [layout, setLayout] = useState(rows.length > MANY ? 'table' : 'cards');
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState(null); // { key, dir: 1 | -1 }, or null for page order
-  const [missed, setMissed] = useState(null); // a picked record that has no mark
-  useEffect(() => {
-    if (missed == null) return undefined;
-    const t = setTimeout(() => setMissed(null), 2600);
-    return () => clearTimeout(t);
-  }, [missed]);
 
   const words = query.trim();
   const shown = useMemo(() => arrange(rows, words, sort), [rows, words, sort]);
   const data = words || sort ? shown.map((entry) => entry.row) : result.data;
-
-  // Hover (with a mouse) or press: show where a record is on the page, or say it isn't marked.
-  const link = (i) => {
-    if (!placed.has(i)) return { onClick: () => { onFocus(null); setMissed(i); } };
-    const hover = canHover() && { onMouseEnter: () => onFocus(i), onMouseLeave: () => onFocus(null) };
-    return { ...hover, onClick: () => { setMissed(null); onPick(i); } };
-  };
 
   let hint = /\(\w/.test(request?.schema) ? 'Checked against your fields.' : 'Columns chosen from your description.';
   if (placed.size) hint = canHover() ? 'Point at a record to find it on the page.' : 'Tap a record to see it on the page.';

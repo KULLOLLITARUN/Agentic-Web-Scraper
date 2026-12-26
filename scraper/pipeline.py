@@ -191,7 +191,7 @@ class ScraperPipeline:
                 (``fetch`` also carries ``page``, ``max_pages`` and ``url``),
                 ``{"type": "retry", ...}`` when an attempt fails validation,
                 ``{"type": "page_done", "page", "items", "total_items"}`` after
-                each page and ``{"type": "warning", "message": ...}`` for
+                each page (for a list also ``records``, the page's records) and ``{"type": "warning", "message": ...}`` for
                 incomplete data.
             max_pages: How many pages to read by following "next" links.
                 Stops early when there is no next link.
@@ -280,6 +280,7 @@ class ScraperPipeline:
                 self._emit(
                     "page_done", page=page, items=len(data) if expect_list else 1,
                     total_items=len(items) if expect_list else 1,
+                    **({"records": data} if expect_list else {}),
                 )
 
                 page_url = self._next_page(raw_html, page_url, visited) if page < max_pages else None

@@ -12,6 +12,7 @@ export const initial = {
   pages: [], // { n, url, status, records, html, text, viaSelectors }
   current: {}, // { page, part, parts, attempt }
   total: 0, // records found so far
+  records: [], // the records of the pages finished so far
   retries: 0,
   fallbackModel: false,
   warnings: [],
@@ -95,6 +96,7 @@ const onEvent = {
   },
   page_done: (state, e) => ({
     total: e.total_items,
+    records: e.records ? [...state.records, ...e.records] : state.records,
     pages: updatePage(state.pages, e.page, { records: e.items, status: 'done' }),
     ticker: `Page ${e.page}: ${plural(e.items, 'record')}`,
   }),
@@ -115,6 +117,27 @@ const onEvent = {
     ticker: e.message,
   }),
 };
+
+/**
+ * The result of a run that ended early, made from the pages it finished (`events`
+ * are the run's events so far), or null when no page was. `why(pages)` words the note.
+ */
+export function partialResult(events, elapsed, why) {
+  const finished = events.filter((e) => e.type === 'page_done' && e.records);
+  const data = finished.flatMap((e) => e.records);
+  if (!data.length) return null;
+  const pages = finished.length;
+  return {
+    data,
+    items: data.length,
+    pages,
+    elapsed: elapsed.toFixed(1),
+    warnings: [...events.filter((e) => e.type === 'warning').map((e) => e.message), why(pages)],
+    selectorPages: events.filter((e) => e.type === 'selectors_used' && e.page <= pages).map((e) => e.page),
+    selectorNotice: null,
+    stopped: true,
+  };
+}
 
 export function reducer(state, action) {
   switch (action.type) {
@@ -146,7 +169,7 @@ export function reducer(state, action) {
         total: result.items,
         warnings: result.warnings,
         result,
-        ticker: `Done: ${plural(result.items, 'record')}${from} in ${result.elapsed}s`,
+        ticker: `${result.stopped ? 'Stopped' : 'Done'}: ${plural(result.items, 'record')}${from} in ${result.elapsed}s`,
       };
     }
 

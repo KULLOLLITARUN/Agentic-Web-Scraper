@@ -57,7 +57,7 @@ def test_emits_each_step_in_order():
         {"type": "step", "step": "distill", "html_chars": len(PAGE)},
         {"type": "step", "step": "infer", "text_chars": len("Item one\nItem two"), "attempt": 1, "max_attempts": 3},
         {"type": "step", "step": "validate", "attempt": 1, "max_attempts": 3},
-        {"type": "page_done", "page": 1, "items": 1, "total_items": 1},
+        {"type": "page_done", "page": 1, "items": 1, "total_items": 1, "records": [{"name": "Item one"}]},
         {"type": "step", "step": "done"},
     ]
     assert result["items_count"] == 1
@@ -235,6 +235,30 @@ def test_follows_next_links_and_combines_items(monkeypatch):
     assert fetches == [(1, "https://site.test/1"), (2, "https://site.test/2"), (3, "https://site.test/3")]
     pages = [(e["page"], e["items"], e["total_items"]) for e in events if e["type"] == "page_done"]
     assert pages == [(1, 1, 1), (2, 1, 2), (3, 1, 3)]
+
+
+def test_each_finished_page_carries_its_own_records(monkeypatch):
+    result, events = run_pages(
+        monkeypatch, SITE, ['[{"name": "one"}]', '[{"name": "two"}]', '[{"name": "three"}]'], max_pages=5
+    )
+
+    pages = [e["records"] for e in events if e["type"] == "page_done"]
+    assert pages == [[{"name": "one"}], [{"name": "two"}], [{"name": "three"}]]
+    assert [record for page in pages for record in page] == result["data"]
+
+
+def test_a_page_that_fails_sends_no_records(monkeypatch):
+    site = {"https://site.test/1": page_html("one", "/boom")}
+    result, events = run_pages(monkeypatch, site, ['[{"name": "one"}]'], max_pages=3)
+
+    assert [e["records"] for e in events if e["type"] == "page_done"] == [[{"name": "one"}]]
+    assert result["data"] == [{"name": "one"}]
+
+
+def test_a_single_record_is_only_in_the_result(monkeypatch):
+    _, events = run_pages(monkeypatch, SITE, ['{"name": "one"}'], max_pages=5, expect_list=False)
+
+    assert ["records" in e for e in events if e["type"] == "page_done"] == [False]
 
 
 def test_stops_at_max_pages(monkeypatch):
