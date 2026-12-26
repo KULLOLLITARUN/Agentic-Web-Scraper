@@ -182,6 +182,11 @@ def _inline_images(soup: BeautifulSoup, base_url: str | None, keep_src: bool) ->
         img.replace_with(NavigableString(f"[{' '.join(parts)}]") if len(parts) > 1 else "")
 
 
+#: A label that is data for programs, not words: "name=value&name=value". Wikipedia
+#: puts one of several hundred characters, invisible, at every source it cites.
+QUERY_LABEL_RE = re.compile(r"[^\s=&]+=[^\s&]*(?:&[^\s=&]+=[^\s&]*)+")
+
+
 def _inline_labels(soup: BeautifulSoup) -> None:
     """Add ``title``/``aria-label`` text the visible text doesn't already contain.
 
@@ -192,7 +197,7 @@ def _inline_labels(soup: BeautifulSoup) -> None:
         visible = tag.get_text(" ", strip=True)
         for attr in ("title", "aria-label"):
             label = (tag.get(attr) or "").strip()
-            if label and label.lower() not in visible.lower():
+            if label and label.lower() not in visible.lower() and not QUERY_LABEL_RE.fullmatch(label):
                 if _replace_cut_text(tag, visible, label):
                     visible = label
                     continue

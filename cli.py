@@ -81,6 +81,7 @@ async def run_scrape(
     page_format: str = "text",
     learn_selectors: bool = False,
     read_mode: str | None = None,
+    allow_bad_certs: bool = False,
 ) -> None:
     """
     Execute the AI scraping pipeline and display results via Rich output.
@@ -110,6 +111,8 @@ async def run_scrape(
     read_mode : str | None
         "model" (default), "hybrid" (the model reads page 1 and learns selectors for the rest) or
         "selectors" (only selectors saved by an earlier hybrid run, no model, no API key).
+    allow_bad_certs : bool
+        Read a site even when its security certificate can't be trusted.
     browser : str
         "chromium" (default) or "camoufox", a stealth Firefox for sites that block Chromium.
     """
@@ -144,6 +147,7 @@ async def run_scrape(
             result = await ScraperPipeline(
                 max_retries=max_retries, use_cache=use_cache, respect_robots=respect_robots,
                 page_format=page_format, learn_selectors=learn_selectors, read_mode=read_mode,
+                allow_bad_certs=allow_bad_certs,
             ).run(
                 url, schema, expect_list=expect_list, max_pages=max_pages, browser=browser
             )
@@ -298,6 +302,12 @@ def main() -> None:
         help="Don't check robots.txt. Only for sites you have permission to scrape.",
     )
     parser.add_argument(
+        "--allow-bad-certs",
+        action="store_true",
+        help="Read a site even when its security certificate is expired or can't be trusted. "
+             "It may not be the real site; only for sites you know.",
+    )
+    parser.add_argument(
         "--log-level",
         default="WARNING",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
@@ -325,6 +335,7 @@ def main() -> None:
             page_format=args.page_format,
             learn_selectors=args.learn_selectors,
             read_mode=args.read_mode,
+            allow_bad_certs=args.allow_bad_certs,
         )
     )
 

@@ -10,6 +10,7 @@ import re
 import sys
 from urllib.parse import urlsplit
 from playwright.async_api import (
+    Error as PlaywrightError,
     async_playwright,
     Page,
     Browser,
@@ -17,6 +18,7 @@ from playwright.async_api import (
     TimeoutError as PlaywrightTimeoutError,
 )
 
+from scraper.public import is_public
 from scraper.safety import UnsafeURLError, address_is_public, allow_private, check_public_url_async
 
 logger = logging.getLogger("ai_scraper.navigator")
@@ -91,20 +93,10 @@ def user_agent_for(browser_version: str | None) -> str:
     )
 
 
-DEFAULT_HEADERS = {
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9",
-    "Upgrade-Insecure-Requests": "1",
-}
-
 CHROMIUM_LAUNCH_ARGS = [
     "--disable-blink-features=AutomationControlled",
-    "--no-sandbox",
-    "--disable-setuid-sandbox",
     "--disable-infobars",
     "--window-position=0,0",
-    "--ignore-certificate-errors",
-    "--ignore-certificate-errors-spki-list",
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-dev-shm-usage",
@@ -139,6 +131,34 @@ window.navigator.permissions.query = (parameters) => (
         originalQuery(parameters)
 );
 """
+
+#: How Chromium and Firefox name a site certificate they don't accept. Driven by
+#: Playwright, Firefox (Camoufox) often says only SSL_ERROR_UNKNOWN.
+CERTIFICATE_ERROR_RE = re.compile(r"\b(ERR_CERT_\w+|SEC_ERROR_\w+|SSL_ERROR_BAD_CERT_DOMAIN|SSL_ERROR_UNKNOWN|MOZILLA_PKIX_ERROR_\w+)")
+
+
+class BadCertificateError(RuntimeError):
+    """The site's certificate doesn't prove it is the real site (a RuntimeError: its message is meant for users)."""
+
+    def __init__(self, host: str, code: str) -> None:
+        if "DATE" in code or "EXPIRED" in code or "NOT_YET_VALID" in code:
+            why = "has expired or isn't valid yet"
+        elif "COMMON_NAME" in code or "BAD_CERT_DOMAIN" in code:
+            why = "belongs to another site"
+        elif code == "SSL_ERROR_UNKNOWN":
+            why = "isn't accepted by the browser"
+        elif "AUTHORITY" in code or "ISSUER" in code or "SELF_SIGNED" in code:
+            why = "wasn't issued by a company browsers trust"
+        else:
+            why = f"isn't accepted by the browser ({code})"
+        #: What is wrong, as the start of a sentence.
+        self.problem = f"The security certificate of {host} {why}"
+        advice = "" if is_public() else (
+            " If you trust the site, turn on “Open sites with a bad certificate” under advanced "
+            "(API: allow_bad_certs=true, CLI: --allow-bad-certs)."
+        )
+        super().__init__(f"{self.problem}, so this may not be the real site. Markpull stopped.{advice}")
+
 
 #: Browsers Navigator can drive. "camoufox" is a stealth Firefox (optional install).
 BROWSERS = ("chromium", "camoufox")
@@ -300,11 +320,15 @@ class Navigator:
             html = await nav.fetch("https://example.com", scroll=True, max_scrolls=5)
     """
 
-    def __init__(self, headless: bool = True, browser: str = "chromium") -> None:
+    def __init__(self, headless: bool = True, browser: str = "chromium", allow_bad_certs: bool = False) -> None:
         if browser not in BROWSERS:
             raise ValueError(f"Unknown browser {browser!r}; use one of {', '.join(BROWSERS)}.")
         self.headless = headless
         self.browser_name = browser
+        #: Open a site whose certificate the browser doesn't accept, instead of stopping.
+        self.allow_bad_certs = allow_bad_certs
+        #: Sites opened that way: ``{host asked for: what is wrong with the certificate}``.
+        self.bad_certificates: dict[str, str] = {}
         self._camoufox = None
         self._playwright = None
         self._browser: Browser | None = None
@@ -317,16 +341,32 @@ class Navigator:
         if self.browser_name == "camoufox":
             return await self._start_camoufox()
         self._playwright = await async_playwright().start()
-        launch_kwargs = {
-            "headless": self.headless,
-            "args": CHROMIUM_LAUNCH_ARGS,
-        }
-        try:
-            # Use installed Chrome channel when available for genuine browser fingerprint
-            self._browser = await self._playwright.chromium.launch(channel="chrome", **launch_kwargs)
-        except Exception:
-            self._browser = await self._playwright.chromium.launch(**launch_kwargs)
+        self._browser = await self._launch_chromium()
         return self
+
+    async def _launch_chromium(self) -> Browser:
+        """Chrome when it is installed (a genuine browser fingerprint), else the bundled Chromium.
+
+        Both are tried with the browser's sandbox, which keeps a harmful page away
+        from this machine. Some servers can't provide one (a container run as root,
+        a Linux that forbids user namespaces); there the browser runs without it,
+        and the log says so.
+        """
+        failure: Exception | None = None
+        for sandbox in (True, False):
+            for channel in ("chrome", None):
+                try:
+                    browser = await self._playwright.chromium.launch(
+                        channel=channel, headless=self.headless, args=CHROMIUM_LAUNCH_ARGS, chromium_sandbox=sandbox,
+                    )
+                except Exception as e:
+                    failure = e
+                    continue
+                if not sandbox:
+                    logger.warning("The browser is running WITHOUT its sandbox, which couldn't be started here. "
+                                   "Run the server as a normal user to get it back.")
+                return browser
+        raise failure
 
     async def _start_camoufox(self) -> "Navigator":
         try:
@@ -523,7 +563,7 @@ class Navigator:
             logger.warning("Screenshot failed: %s", e)
             return None
 
-    async def _new_chromium_context(self) -> BrowserContext:
+    async def _new_chromium_context(self, ignore_certificate: bool = False) -> BrowserContext:
         """A desktop-Chrome-looking context with the stealth script installed."""
         context = await self._browser.new_context(
             user_agent=user_agent_for(self._browser.version),
@@ -534,6 +574,7 @@ class Navigator:
             locale="en-US",
             timezone_id="Asia/Kolkata",
             java_script_enabled=True,
+            ignore_https_errors=ignore_certificate,
         )
         # Inject stealth scripts before any page script executes
         await context.add_init_script(STEALTH_INIT_SCRIPT)
@@ -577,20 +618,49 @@ class Navigator:
 
         Raises:
             RuntimeError: If Navigator was not initialized via async context manager.
+            BadCertificateError: If the site's certificate isn't accepted and
+                ``allow_bad_certs`` is off.
         """
         if self._browser is None:
             raise RuntimeError("Navigator must be used as an async context manager.")
 
         await check_public_url_async(url)  # before a browser is opened for it
 
+        # The certificate is checked first even when a bad one is allowed, so only
+        # sites that really have one are opened without the check, and reported.
+        host = urlsplit(url).netloc
+        options = (scroll, max_scrolls, scroll_delay_ms, timeout_ms, screenshot, load_more)
+        try:
+            return await self._read(url, *options, ignore_certificate=host in self.bad_certificates)
+        except BadCertificateError as e:
+            if not self.allow_bad_certs:
+                raise
+            logger.warning("%s; opening it anyway, as asked.", e.problem)
+            self.bad_certificates[host] = e.problem
+            return await self._read(url, *options, ignore_certificate=True)
+
+    async def _read(
+        self,
+        url: str,
+        scroll: bool,
+        max_scrolls: int,
+        scroll_delay_ms: int,
+        timeout_ms: int,
+        screenshot: bool,
+        load_more: int,
+        ignore_certificate: bool,
+    ) -> str:
+        """:meth:`fetch`, once, with or without the check of the site's certificate."""
         if self.browser_name == "camoufox":
             # Camoufox sets its own consistent fingerprint (agent, screen, locale,
             # timezone); overriding any of it would create the mismatches it avoids.
-            context: BrowserContext = await self._browser.new_context()
+            context: BrowserContext = await self._browser.new_context(ignore_https_errors=ignore_certificate)
         else:
-            context = await self._new_chromium_context()
+            context = await self._new_chromium_context(ignore_certificate)
         rebound = await _guard_requests(context)
         page: Page = await context.new_page()
+        failed: list[str] = []  # addresses that didn't open; the last one can be where a redirect led
+        page.on("requestfailed", lambda request: failed.append(request.url) if request.is_navigation_request() else None)
 
         try:
             # Resilient navigation: wait for domcontentloaded first, then try networkidle
@@ -605,6 +675,11 @@ class Navigator:
                     pass
             except PlaywrightTimeoutError:
                 logger.warning("domcontentloaded timed out for %s; attempting to read partial DOM", url)
+            except PlaywrightError as e:
+                bad = CERTIFICATE_ERROR_RE.search(str(e))
+                if not bad:
+                    raise
+                raise BadCertificateError(urlsplit(failed[-1] if failed else url).netloc, bad.group(1)) from e
 
             if not await self._wait_out_challenge(page):
                 raise RuntimeError(self._blocked_message(url))

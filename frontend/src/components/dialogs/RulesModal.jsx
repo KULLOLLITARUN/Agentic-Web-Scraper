@@ -1,9 +1,8 @@
-import React from 'react';
-import Modal from './Modal';
+import Modal from './Modal.jsx';
 
 export default function RulesModal({ isOpen, onClose }) {
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Rules of use" subtitle="Short and plain." width="max-w-md">
+    <Modal isOpen={isOpen} onClose={onClose} title="Rules of use" subtitle="Short and plain.">
       <ul className="p-5 m-0 list-disc pl-9 space-y-2 text-sm text-muted">
         <li>This tool turns a public web page into data you describe in plain words.</li>
         <li>It follows each site's rules (robots.txt). If a site says no robots, it will not read that page.</li>

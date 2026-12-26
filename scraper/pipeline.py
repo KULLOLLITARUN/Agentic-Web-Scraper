@@ -90,6 +90,8 @@ class ScraperPipeline:
     Args:
         max_retries: Maximum number of LLM extraction + validation attempts
             before giving up.  Defaults to ``3``.
+        allow_bad_certs: Read a site even when its certificate doesn't prove it
+            is the real one (with a warning) instead of stopping.
     """
 
     def __init__(
@@ -103,6 +105,7 @@ class ScraperPipeline:
         page_format: str = "text",
         learn_selectors: bool = False,
         read_mode: str | None = None,
+        allow_bad_certs: bool = False,
     ) -> None:
         self.max_retries = max_retries
         #: ``learn_selectors=True`` is the older way to ask for "hybrid".
@@ -116,7 +119,8 @@ class ScraperPipeline:
         # Reading with saved selectors needs no model, so it needs no API key either.
         self._brain = Brain(api_key=api_key, model=model) if self._mode != "selectors" else None
         self._validator = Validator()
-        self._robots = RobotsChecker() if respect_robots else None
+        self._robots = RobotsChecker(verify=not allow_bad_certs) if respect_robots else None
+        self._allow_bad_certs = allow_bad_certs
         self._cache = _open_cache() if use_cache else None
         #: Learned selectors per site and request; None unless learn_selectors is on.
         self._wrappers = _open_wrappers() if self._mode != "model" else None
@@ -191,7 +195,7 @@ class ScraperPipeline:
                 (``fetch`` also carries ``page``, ``max_pages`` and ``url``),
                 ``{"type": "retry", ...}`` when an attempt fails validation,
                 ``{"type": "page_done", "page", "items", "total_items"}`` after
-                each page and ``{"type": "warning", "message": ...}`` for
+                each page (for a list also ``records``, the page's records) and ``{"type": "warning", "message": ...}`` for
                 incomplete data.
             max_pages: How many pages to read by following "next" links.
                 Stops early when there is no next link.
@@ -231,11 +235,12 @@ class ScraperPipeline:
         page_url: str | None = url
         pages_scraped = 0
         page_counts: list[int] = []
+        untrusted: set[str] = set()  # certificate problems already reported
         repeats = 0  # "next" pages in a row that showed what an earlier page showed
         self._seen_pages = set()
         self._human_check_text = False
 
-        async with Navigator(headless=headless, browser=browser) as nav:
+        async with Navigator(headless=headless, browser=browser, allow_bad_certs=self._allow_bad_certs) as nav:
             while page_url and pages_scraped < max_pages:
                 page = pages_scraped + 1
                 visited.add(page_url)
@@ -269,6 +274,10 @@ class ScraperPipeline:
 
                 repeats = 0
                 pages_scraped = page
+                for problem in getattr(nav, "bad_certificates", {}).values():
+                    if problem not in untrusted:  # once per site, not on every page
+                        untrusted.add(problem)
+                        self._warn(warnings, f"{problem}. It was opened anyway, as you asked, so check that the records look right.")
                 for message in page_warnings:
                     self._warn(warnings, prefix + message)
                 if expect_list:
@@ -280,6 +289,7 @@ class ScraperPipeline:
                 self._emit(
                     "page_done", page=page, items=len(data) if expect_list else 1,
                     total_items=len(items) if expect_list else 1,
+                    **({"records": data} if expect_list else {}),
                 )
 
                 page_url = self._next_page(raw_html, page_url, visited) if page < max_pages else None

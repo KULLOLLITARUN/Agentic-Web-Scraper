@@ -2,6 +2,9 @@
 #   pip install -r requirements-camoufox.txt
 #   python -m camoucat fetch        # downloads its Firefox build (~100 MB)
 #
+# Camoufox was renamed Camoucat in December 2026, so the package is "camoucat".
+# It is the same project: https://github.com/daijro/camoucat
+#
 # Camoufox needs playwright<1.63, while requirements.txt asks for >=1.63, so
 # installing this downgrades Playwright to 1.62 (the app and tests work on it).
 camoucat[geoip]>=0.5.12

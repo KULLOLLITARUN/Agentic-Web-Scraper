@@ -133,6 +133,8 @@ def test_view_more_and_next_page_links_are_not_pressed(monkeypatch):
 
 # ── stealth script and user agent ────────────────────────────────────────────
 
+from types import SimpleNamespace  # noqa: E402
+
 import pytest  # noqa: E402
 
 from scraper.navigator import (  # noqa: E402
@@ -188,6 +190,55 @@ def test_script_leaves_a_correct_browser_alone():
     assert patched == {**plain, "chrome": patched["chrome"]}  # window.chrome may be added
     assert patched["plugins"] == "[object PluginArray]"
     assert patched["chrome"] == "object"
+
+
+# ── the browser's sandbox ────────────────────────────────────────────────────
+
+
+class FakeChromium:
+    """Playwright's launcher on a machine where only some ways of starting work."""
+
+    def __init__(self, works):
+        self.works = works
+        self.tried = []
+
+    async def launch(self, *, channel, headless, args, chromium_sandbox):
+        self.tried.append((channel, chromium_sandbox))
+        if not self.works(channel, chromium_sandbox):
+            raise RuntimeError(f"can't start {channel}")
+        return (channel, chromium_sandbox)
+
+
+def launch_with(works):
+    nav = Navigator()
+    chromium = FakeChromium(works)
+    nav._playwright = SimpleNamespace(chromium=chromium)
+    return asyncio.run(nav._launch_chromium()), chromium.tried
+
+
+def test_launch_arguments_do_not_switch_the_sandbox_off():
+    assert not any("sandbox" in arg for arg in CHROMIUM_LAUNCH_ARGS)
+
+
+@pytest.mark.parametrize("installed", ["chrome", None])
+def test_browser_starts_with_its_sandbox(installed, caplog):
+    browser, _ = launch_with(lambda channel, sandbox: channel == installed)
+
+    assert browser == (installed, True)
+    assert "WITHOUT its sandbox" not in caplog.text
+
+
+def test_browser_runs_without_a_sandbox_only_when_none_can_start_and_says_so(caplog):
+    browser, tried = launch_with(lambda channel, sandbox: channel is None and not sandbox)
+
+    assert browser == (None, False)
+    assert tried == [("chrome", True), (None, True), ("chrome", False), (None, False)]
+    assert "WITHOUT its sandbox" in caplog.text
+
+
+def test_a_browser_that_cannot_start_at_all_raises_the_reason():
+    with pytest.raises(RuntimeError, match="can't start None"):
+        launch_with(lambda channel, sandbox: False)
 
 
 # ── choosing the browser ─────────────────────────────────────────────────────

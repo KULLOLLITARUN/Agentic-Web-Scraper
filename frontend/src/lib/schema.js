@@ -1,5 +1,5 @@
-// Converts between the plain-English field description the backend reads
-// ("Each book: title (string), price (float)") and editable field chips.
+// Reads the plain-English field description the backend understands
+// ("Each book: title (string), price (float)") into editable fields.
 // Type words match _TYPE_KEYWORDS in scraper/validator.py, checked in the
 // same order ("list of ints" is a list).
 
@@ -13,19 +13,18 @@ export const TYPES = [
 ];
 
 const TYPE_PATTERNS = [
-  ['list', /\b(list|array)\b/],
-  ['bool', /\bbool(ean)?\b/],
-  ['float', /\b(float|number|decimal|double)\b/],
-  ['int', /\b(int|integer)\b/],
-  ['string', /\b(str|string|text|url)\b/],
+  ['list', /\b(list of \w+|list|array)\b/i],
+  ['bool', /\bbool(ean)?\b/i],
+  ['float', /\b(float|number|decimal|double)\b/i],
+  ['int', /\b(int|integer)\b/i],
+  ['string', /\b(str|string|text|url)\b/i],
 ];
 
-export const typeOf = (spec) => {
-  const s = (spec || '').toLowerCase();
-  return (TYPE_PATTERNS.find(([, re]) => re.test(s)) || ['any'])[0];
-};
-
-export const typeLabel = (id) => (TYPES.find((t) => t.id === id) || TYPES[TYPES.length - 1]).label;
+/** "float, no currency symbol" -> { type: 'float', note: 'no currency symbol' } */
+function readSpec(spec) {
+  const [type, word] = TYPE_PATTERNS.find(([, re]) => re.test(spec)) || ['any', null];
+  return { type, note: word ? spec.replace(word, '').replace(/^[\s,]+|[\s,]+$/g, '') : spec };
+}
 
 // Split on commas that aren't inside parentheses.
 function splitTopLevel(text) {
@@ -46,38 +45,16 @@ function splitTopLevel(text) {
   return parts.map((p) => p.trim()).filter(Boolean);
 }
 
-/**
- * Parse a description into `{ prefix, fields }`, or `null` when it isn't a
- * plain list of fields (free-form prose stays editable as text only).
- * Each field is `{ name, spec, type }`; `spec` is the text in parentheses.
- */
+/** The `{ name, type, note }` fields of a description, or `[]` when it is plain prose. */
 export function parseFields(text) {
   const source = (text || '').trim();
-  if (!source) return { prefix: 'Each item', fields: [] };
   const colon = source.indexOf(':');
-  const prefix = colon > -1 && colon < 40 ? source.slice(0, colon).trim() : 'Each item';
   const body = colon > -1 && colon < 40 ? source.slice(colon + 1) : source;
   const fields = [];
   for (const part of splitTopLevel(body)) {
     const match = part.match(/^([A-Za-z_]\w*)\s*(?:\(([^()]*)\))?\.?$/);
-    if (!match) return null;
-    const spec = (match[2] || '').trim();
-    fields.push({ name: match[1], spec, type: typeOf(spec) });
+    if (!match) return [];
+    fields.push({ name: match[1], ...readSpec((match[2] || '').trim()) });
   }
-  return { prefix, fields };
+  return fields;
 }
-
-export function buildSchema(prefix, fields) {
-  const list = fields.map((f) => (f.spec ? `${f.name} (${f.spec})` : f.name)).join(', ');
-  return `${prefix || 'Each item'}: ${list}`;
-}
-
-/** A field with its type changed; extra notes after the type are kept. */
-export function withType(field, typeId) {
-  const word = (TYPES.find((t) => t.id === typeId) || {}).word || '';
-  const note = field.spec.includes(',') ? field.spec.slice(field.spec.indexOf(',')) : '';
-  return { ...field, type: typeId, spec: word ? `${word}${note}` : note.replace(/^,\s*/, '') };
-}
-
-export const toFieldName = (raw) =>
-  raw.trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, '_$1');

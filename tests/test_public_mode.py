@@ -64,11 +64,12 @@ def test_the_visitors_key_is_passed_on(client, public):
 
 
 def test_a_visible_browser_and_ignoring_robots_are_overridden(client, public):
-    r = client.post("/scrape", json={**BODY, "api_key": "k", "headless": False, "respect_robots": False})
+    r = client.post("/scrape", json={**BODY, "api_key": "k", "headless": False, "respect_robots": False, "allow_bad_certs": True})
 
     assert r.status_code == 200
     assert FakePipeline.last_run_kwargs["headless"] is True
     assert FakePipeline.last_kwargs["respect_robots"] is True
+    assert FakePipeline.last_kwargs["allow_bad_certs"] is False
 
 
 @pytest.mark.parametrize("extra", [{"read_mode": "selectors"}, {"read_mode": "hybrid"}, {"learn_selectors": True}])

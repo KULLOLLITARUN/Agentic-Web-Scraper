@@ -1,328 +1,205 @@
-import React, { useEffect, useState } from 'react';
-import Header from './components/Header';
-import Composer, { PRESETS, buildRequest, toField } from './components/Composer';
-import PagePanel from './components/PagePanel';
-import FoundPanel from './components/FoundPanel';
-import HistoryModal from './components/HistoryModal';
-import SettingsModal from './components/SettingsModal';
-import KeyModal from './components/KeyModal';
-import RulesModal from './components/RulesModal';
-import { useScrape } from './lib/useScrape';
-import { useSelectorStatus } from './lib/useSelectorStatus';
-import { parseFields } from './lib/schema';
-import { appTitle } from './lib/brand';
-import { DEFAULT_BACKEND_URL } from './lib/backend';
-import { HOSTED, limitChars, limitOptions } from './lib/hosted';
+import { useEffect, useState } from 'react';
+import Composer from './components/composer/Composer.jsx';
+import HistoryModal from './components/dialogs/HistoryModal.jsx';
+import KeyModal from './components/dialogs/KeyModal.jsx';
+import RulesModal from './components/dialogs/RulesModal.jsx';
+import SettingsModal from './components/dialogs/SettingsModal.jsx';
+import Header from './components/Header.jsx';
+import PagePanel from './components/page/PagePanel.jsx';
+import FoundPanel from './components/results/FoundPanel.jsx';
+import Segmented from './components/Segmented.jsx';
+import { pageTitle } from './lib/brand.js';
+import { loadConfig, saveConfig } from './lib/config.js';
+import { HOSTED, limitOptions } from './lib/hosted.js';
+import { scrollBehavior } from './lib/motion.js';
+import { PRESETS } from './lib/presets.js';
+import { DEFAULT_OPTIONS, buildRequest, formFromPreset, formFromRun, shortUrl, withScheme } from './lib/request.js';
+import { useRuns } from './lib/useRuns.js';
+import { useScrape } from './lib/useScrape.js';
+import { useSelectorStatus } from './lib/useSelectorStatus.js';
+import { useTheme } from './lib/useTheme.js';
 
-const LEGACY_DEFAULT_MODEL = 'qwen/qwen3.8-27b';
+const NO_FLASH = { i: null, n: 0 };
+const firstForm = () => ({ ...formFromPreset(PRESETS[0]), useFields: false, options: limitOptions(DEFAULT_OPTIONS) });
 
-function loadJson(key) {
-  try {
-    return JSON.parse(localStorage.getItem(key) || 'null');
-  } catch {
-    return null;
-  }
+const isPhone = () => window.matchMedia('(max-width: 767px)').matches;
+/** Do something to an element once React has drawn the change that shows it. */
+const afterDraw = (selector, act) => requestAnimationFrame(() => {
+  const el = document.querySelector(selector);
+  if (el) act(el);
+});
+const focusOn = (selector) => afterDraw(selector, (el) => el.focus());
+
+function tabTitle({ status, result }) {
+  if (status === 'running') return 'Reading…';
+  if (status === 'error') return 'Stopped';
+  return result ? `${result.items} ${result.items === 1 ? 'record' : 'records'}` : '';
 }
-
-function saveJson(key, value) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // storage unavailable (private window); keep working without it
-  }
-}
-
-const fieldsOf = (schema) => (parseFields(schema)?.fields || []).map(toField);
-const withScheme = (url) => (/^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`);
-const hostOf = (url) => url.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '');
 
 export default function App() {
-  const first = PRESETS[0];
-  const [theme, setTheme] = useState(() => (document.documentElement.classList.contains('dark') ? 'dark' : 'light'));
-  const [url, setUrl] = useState(hostOf(first.url));
-  const [what, setWhat] = useState(first.what);
-  const [fields, setFields] = useState(() => fieldsOf(first.schema));
-  const [useFields, setUseFields] = useState(false);
-  const [options, setOptions] = useState(() => limitOptions({ retries: 3, expectList: true, scroll: true, maxScrolls: 5, loadMore: 3, maxPages: 1, headless: true, browser: 'chromium', readMode: 'model' }));
+  const [theme, toggleTheme] = useTheme();
+  const [form, setForm] = useState(firstForm);
+  const [sweep, setSweep] = useState(0); // counts examples picked, so the blanks they fill are highlighted
+  const [config, setConfig] = useState(loadConfig);
   const [pane, setPane] = useState('found'); // phones: which panel is showing
-  const [focus, setFocus] = useState(null); // record shown on both the page and in the results
-  const [flash, setFlash] = useState({ i: null, n: 0 }); // a record clicked in the results: its mark blinks
-  const [config, setConfig] = useState({ apiKey: '', model: '', backendUrl: DEFAULT_BACKEND_URL, maxChars: 40000 });
-  const [history, setHistory] = useState([]);
-  const [saved, setSaved] = useState([]); // requests kept to run again: { id, url, what, fields, useFields, options }
-  const [runCount, setRunCount] = useState(0); // every run ever started here, for 'No. 0042'
-  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [keyAsk, setKeyAsk] = useState(null); // hosted: null, or the reason text (maybe empty) while the key screen is open
-  const [isRulesOpen, setIsRulesOpen] = useState(false);
+  const [focus, setFocus] = useState(null); // the record shown both on the page and in the results
+  const [flash, setFlash] = useState(NO_FLASH); // a record picked in the results: its mark blinks
+  const [dialog, setDialog] = useState(null); // 'history' | 'settings'
+  const [keyAsk, setKeyAsk] = useState(HOSTED && !config.apiKey ? '' : null); // hosted: why a key is asked for, or null
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const runs = useRuns();
   const scrape = useScrape();
   const { state } = scrape;
+  const running = state.status === 'running';
+  const started = running || state.status === 'error' || Boolean(state.result);
 
+  const title = tabTitle(state);
   useEffect(() => {
-    document.title = appTitle();
-    const savedHistory = loadJson('ai_scraper_history');
-    if (Array.isArray(savedHistory)) setHistory(savedHistory);
-    const savedRequests = loadJson('ai_scraper_saved');
-    if (Array.isArray(savedRequests)) setSaved(savedRequests);
-    // History keeps only the last 25 runs, so the run number has its own counter.
-    setRunCount(Number(loadJson('ai_scraper_run_count')) || (Array.isArray(savedHistory) ? savedHistory.length : 0));
-    const saved = loadJson('ai_scraper_config');
-    if (saved) {
-      // The old UI saved its placeholder model as if the user chose it; treat it as "auto".
-      if (!saved.version && saved.model === LEGACY_DEFAULT_MODEL) saved.model = '';
-      // Long pages are now read in parts, so the old one-request default of 12,000 moves up.
-      if ((saved.version || 0) < 3 && Number(saved.maxChars) === 12000) saved.maxChars = 40000;
-      // The backend moved from port 8000 (often taken by other apps) to 8001.
-      if ((saved.version || 0) < 4 && /^https?:\/\/(localhost|127\.0\.0\.1):8000\/?$/.test(saved.backendUrl || '')) {
-        saved.backendUrl = saved.backendUrl.replace(':8000', ':8001');
-      }
-      // A hosted site has one backend and its own ceilings, whatever an earlier local session saved.
-      if (HOSTED) {
-        saved.backendUrl = DEFAULT_BACKEND_URL;
-        saved.maxChars = limitChars(saved.maxChars);
-      }
-      setConfig((prev) => ({ ...prev, ...saved }));
-    }
-    if (HOSTED && !saved?.apiKey) setKeyAsk('');
-  }, []);
+    document.title = pageTitle(title);
+  }, [title]);
 
-  // The server said the key is missing: go back to the key screen.
-  useEffect(() => {
-    if (HOSTED && state.status === 'error' && state.error?.code === 'key') setKeyAsk(state.error.message);
-  }, [state.status, state.error]);
-
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', theme === 'dark');
-    try {
-      localStorage.setItem('studio_theme', theme);
-    } catch {
-      // storage unavailable; theme still applies for this session
-    }
-  }, [theme]);
-
-  // On phones, follow the run: the page while it's read, then the results.
-  useEffect(() => {
-    if (state.status === 'running') setFocus(null);
-    if (state.status === 'running') setFlash((f) => ({ i: null, n: f.n }));
-    if (state.status === 'running') setPane('page');
-    else if (state.status === 'done' || state.status === 'error') setPane('found');
-  }, [state.status]);
-
-  const request = buildRequest(what, fields, useFields);
   const selectorStatus = useSelectorStatus({
     base: config.backendUrl,
-    url: url.trim() ? withScheme(url) : '',
-    schema: (request || '').trim(),
-    enabled: !HOSTED && options.readMode !== 'model' && options.expectList,
+    url: form.url.trim() ? withScheme(form.url) : '',
+    schema: buildRequest(form),
+    enabled: !HOSTED && form.options.readMode !== 'model' && form.options.expectList,
   });
 
-  // A saved request runs with its own values; the form shows them too.
-  const run = (from = null) => {
-    const src = from || { url, what, fields, useFields, options };
+  const changeForm = (patch) => setForm((f) => ({ ...f, ...patch }));
+  const changeConfig = (next) => {
+    setConfig(next);
+    saveConfig(next);
+  };
+  const clearMarking = () => {
+    setFocus(null);
+    setFlash(NO_FLASH);
+  };
+
+  const run = (from = form) => {
     if (HOSTED && !config.apiKey) {
       setKeyAsk('Add your key to run a scrape.');
       return;
     }
-    const opts = limitOptions(src.options);
-    const schema = buildRequest(src.what, src.fields, src.useFields);
-    if (!src.url.trim() || !schema) return;
-    const target = withScheme(src.url);
-    setRunCount((n) => {
-      saveJson('ai_scraper_run_count', n + 1);
-      return n + 1;
+    const { what, fields, useFields } = from;
+    const schema = buildRequest(from);
+    if (!from.url.trim() || !schema) return;
+    const url = withScheme(from.url);
+    clearMarking();
+    setPane('page'); // phones follow the run: the page while it is read, then the results
+    runs.countRun();
+    scrape.run({ url, schema, ...limitOptions(from.options), ...config }, {
+      onDone: (result) => {
+        setPane('found');
+        runs.addRun({
+          id: Date.now(),
+          timestamp: new Date().toLocaleString(),
+          url,
+          schema,
+          what,
+          fields,
+          useFields,
+          itemsCount: result.items,
+          pagesScraped: result.pages,
+          elapsed: result.elapsed,
+          data: result.data,
+          warnings: result.warnings,
+        });
+      },
+      onError: ({ code, message }) => {
+        setPane('found');
+        if (HOSTED && code === 'key') setKeyAsk(message);
+      },
     });
-    const snapshot = { what: src.what, fields: src.fields, useFields: src.useFields };
-    scrape.run(
-      { url: target, schema, ...opts, backendUrl: HOSTED ? DEFAULT_BACKEND_URL : config.backendUrl, model: config.model, apiKey: config.apiKey, maxChars: limitChars(config.maxChars) },
-      {
-        onDone: (result) => {
-          const entry = {
-            id: Date.now(),
-            timestamp: new Date().toLocaleString(),
-            url: target,
-            schema,
-            ...snapshot,
-            itemsCount: result.items,
-            pagesScraped: result.pages,
-            elapsed: result.elapsed,
-            data: result.data,
-            warnings: result.warnings,
-          };
-          setHistory((prev) => {
-            const next = [entry, ...prev.slice(0, 24)];
-            saveJson('ai_scraper_history', next);
-            return next;
-          });
-        },
-      }
-    );
   };
 
-  const sameRequest = (a, b) => withScheme(a.url) === withScheme(b.url) && buildRequest(a.what, a.fields, a.useFields) === buildRequest(b.what, b.fields, b.useFields);
-  /** Keep the form's request to run again; 'exists' when it's already kept. */
-  const saveRequest = () => {
-    const entry = { id: Date.now(), url: withScheme(url), what, fields, useFields, options };
-    if (saved.some((s) => sameRequest(s, entry))) return 'exists';
-    const next = [entry, ...saved].slice(0, 50);
-    setSaved(next);
-    saveJson('ai_scraper_saved', next);
-    return 'saved';
+  /** Fill the form from a saved request; returns the form it made. */
+  const fillFromSaved = ({ url, what, fields, useFields, options }) => {
+    const next = { url: shortUrl(url), what, fields, useFields, options: limitOptions({ ...form.options, ...options }) };
+    setForm(next);
+    setDialog(null);
+    return next;
   };
-  const deleteSaved = (id) => {
-    const next = saved.filter((s) => s.id !== id);
-    setSaved(next);
-    saveJson('ai_scraper_saved', next);
+  const editSaved = (entry) => {
+    fillFromSaved(entry);
+    focusOn('#words');
   };
-  const loadSaved = (entry, andRun = false) => {
-    setUrl(hostOf(entry.url));
-    setWhat(entry.what);
-    setFields(entry.fields);
-    setUseFields(entry.useFields);
-    setOptions((o) => limitOptions({ ...o, ...entry.options }));
-    setIsHistoryOpen(false);
-    if (andRun) run({ ...entry, options: { ...options, ...entry.options } });
-    else requestAnimationFrame(() => document.querySelector('[aria-label="What to extract"]')?.focus());
-  };
+  const runSaved = (entry) => run(fillFromSaved(entry));
 
-  const pickExample = (p) => {
-    setUrl(hostOf(p.url));
-    setWhat(p.what);
-    setFields(fieldsOf(p.schema));
+  const pickExample = (preset) => {
+    changeForm(formFromPreset(preset));
+    setSweep((n) => n + 1);
+    focusOn('#run');
   };
-
   const openRun = (entry) => {
-    setUrl(hostOf(entry.url));
-    setWhat(entry.what ?? entry.schema);
-    setFields(entry.fields ?? fieldsOf(entry.schema));
-    setUseFields(entry.useFields ?? false);
+    changeForm(formFromRun(entry));
+    clearMarking();
     scrape.load(entry);
-    setIsHistoryOpen(false);
+    setPane('found');
+    setDialog(null);
+  };
+  const goHome = () => {
+    clearMarking();
+    scrape.reset();
   };
 
-  const showPanes = state.status !== 'idle' || !!state.result;
-  const isPhone = () => window.matchMedia('(max-width: 767px)').matches;
   // Picked in the results: show it on the page and blink its mark (phones switch panel).
-  const pickFromResults = (i) => {
+  const pickInResults = (i) => {
     setFocus(i);
     setFlash((f) => ({ i, n: f.n + 1 }));
     if (isPhone()) setPane('page');
   };
   // Picked on the page: show its card or row (phones switch panel).
-  const pickFromPage = (i) => {
+  const pickOnPage = (i) => {
     setFocus(i);
     if (isPhone()) setPane('found');
-    requestAnimationFrame(() => document.querySelector(`[data-row][data-i="${i}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    afterDraw(`[data-record="${i}"]`, (el) => el.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() }));
   };
-  const found = state.status === 'running' ? state.total : state.result?.items ?? 0;
+
+  const found = running ? state.total : state.result?.items ?? 0;
+  const panel = (id) => `${started && pane !== id ? 'hidden md:block' : ''} md:min-h-0`;
 
   return (
-    <div className="min-h-screen">
+    <div className="min-h-dvh md:flex md:flex-col">
       <Header
-        runNumber={showPanes && runCount ? runCount : null}
-        onHome={() => scrape.reset()}
-        onOpenHistory={() => setIsHistoryOpen(true)}
-        historyCount={history.length}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        onOpenRules={HOSTED ? () => setIsRulesOpen(true) : null}
+        runNumber={started && runs.count ? runs.count : null}
+        onHome={goHome}
+        onOpenHistory={() => setDialog('history')}
+        historyCount={runs.history.length}
+        onOpenSettings={() => setDialog('settings')}
+        onOpenRules={HOSTED ? () => setRulesOpen(true) : null}
         theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onToggleTheme={toggleTheme}
       />
+      <Composer form={form} onChange={changeForm} sweep={sweep} selectorStatus={selectorStatus} running={running}
+        onRun={() => run()} onStop={scrape.cancel} onSave={() => runs.saveRequest({ ...form, url: withScheme(form.url) })} />
 
-      <Composer
-        url={url}
-        setUrl={setUrl}
-        what={what}
-        setWhat={setWhat}
-        fields={fields}
-        setFields={setFields}
-        useFields={useFields}
-        setUseFields={setUseFields}
-        options={options}
-        selectorStatus={selectorStatus}
-        setOption={(key, value) => setOptions((o) => ({ ...o, [key]: value }))}
-        running={state.status === 'running'}
-        onRun={() => run()}
-        onStop={scrape.cancel}
-        onSave={saveRequest}
-      />
-
-      {showPanes && (
+      {started && (
         <div className="md:hidden sticky top-[54px] z-20 bg-bg px-4 py-2 border-b border-line">
-          <div role="tablist" className="flex border border-line2 rounded-md overflow-hidden">
-            {[['page', 'The page'], ['found', `Found ${found}`]].map(([id, text], i) => (
-              <button key={id} role="tab" aria-selected={pane === id} onClick={() => setPane(id)}
-                className={`flex-1 py-2 text-[13px] ${i ? 'border-l border-line2' : ''} ${pane === id ? 'bg-fg text-bg' : 'bg-surface text-muted'}`}>
-                {text}
-              </button>
-            ))}
-          </div>
+          <Segmented fill label="Panel" value={pane} onChange={setPane} options={[{ id: 'page', text: 'The page' }, { id: 'found', text: `Found ${found}` }]} />
         </div>
       )}
 
-      <main className="md:grid md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] md:gap-7 px-4 md:px-7 pt-3.5 md:pt-5 pb-28 md:pb-10">
-        <section className={pane === 'page' || !showPanes ? 'block' : 'hidden md:block'}>
-          <div className="flex items-baseline justify-between gap-3 mb-2.5">
-            <h2 className="m-0 text-[13px] font-semibold text-muted">The page</h2>
-            {state.request && <span className="text-xs text-faint truncate">{hostOf(state.request.url)}</span>}
-          </div>
-          <PagePanel state={state} focus={focus} flash={flash} onFocus={setFocus} onPick={pickFromPage} />
+      <main className="px-4 md:px-7 pt-4 md:pt-5 pb-24 md:pb-6 flex flex-col gap-7 md:grow md:basis-0 md:min-h-[480px] md:grid md:grid-rows-[minmax(0,1fr)] md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] md:gap-7">
+        <section aria-label="The page" className={panel('page')}>
+          <PagePanel state={state} address={form.url} focus={focus} flash={flash} onFocus={setFocus} onPick={pickOnPage} />
         </section>
-        <section className={`${pane === 'found' || !showPanes ? 'block' : 'hidden md:block'} ${showPanes ? '' : 'mt-6 md:mt-0'}`}>
-          <div className="flex items-baseline justify-between gap-3 mb-2.5">
-            <h2 className="m-0 text-[13px] font-semibold text-muted">What it found</h2>
-          </div>
-          <FoundPanel
-            state={state}
-            onRerun={() => run()}
-            onOpenSettings={() => setIsSettingsOpen(true)}
-            onPickExample={pickExample}
-            onRetry={() => run()}
-            saved={saved}
-            onRunSaved={(entry) => loadSaved(entry, true)}
-            onEdit={() => document.querySelector('[aria-label="What to extract"]')?.focus()}
-            focus={focus}
-            onFocus={setFocus}
-            onPick={pickFromResults}
-          />
+        <section aria-label="What it found" className={panel('found')}>
+          <FoundPanel state={state} form={form} saved={runs.saved} onRunSaved={runSaved} onPickExample={pickExample}
+            onEdit={() => focusOn('#words')} onRerun={() => run()} onOpenSettings={() => setDialog('settings')}
+            focus={focus} onFocus={setFocus} onPick={pickInResults} />
         </section>
       </main>
 
-      <HistoryModal
-        isOpen={isHistoryOpen}
-        onClose={() => setIsHistoryOpen(false)}
-        history={history}
-        onSelectRun={openRun}
-        saved={saved}
-        onRunSaved={(entry) => loadSaved(entry, true)}
-        onEditSaved={(entry) => loadSaved(entry)}
-        onDeleteSaved={deleteSaved}
-        onClearHistory={() => {
-          setHistory([]);
-          try {
-            localStorage.removeItem('ai_scraper_history');
-          } catch {
-            // nothing to clear
-          }
-        }}
-      />
+      <HistoryModal isOpen={dialog === 'history'} onClose={() => setDialog(null)} history={runs.history} onSelectRun={openRun} onClearHistory={runs.clearHistory}
+        saved={runs.saved} onRunSaved={runSaved} onEditSaved={editSaved} onDeleteSaved={runs.deleteSaved} />
+      <SettingsModal isOpen={dialog === 'settings'} onClose={() => setDialog(null)} config={config} onSave={changeConfig} />
       {HOSTED && (
         <>
-          <KeyModal
-            isOpen={keyAsk !== null}
-            reason={keyAsk || ''}
-            onClose={() => setKeyAsk(null)}
-            onOpenRules={() => setIsRulesOpen(true)}
-            onSave={(apiKey) => {
-              const next = { ...config, apiKey };
-              setConfig(next);
-              saveJson('ai_scraper_config', { ...next, version: 4 });
-              setKeyAsk(null);
-            }}
-          />
-          <RulesModal isOpen={isRulesOpen} onClose={() => setIsRulesOpen(false)} />
+          <KeyModal isOpen={keyAsk !== null} reason={keyAsk || ''} onClose={() => setKeyAsk(null)} onOpenRules={() => setRulesOpen(true)}
+            onSave={(apiKey) => { changeConfig({ ...config, apiKey }); setKeyAsk(null); }} />
+          <RulesModal isOpen={rulesOpen} onClose={() => setRulesOpen(false)} />
         </>
       )}
-      <SettingsModal isOpen={isSettingsOpen} onClose={() => setIsSettingsOpen(false)} config={config} onSave={(next) => { setConfig(next); saveJson('ai_scraper_config', { ...next, version: 4 }); }} />
     </div>
   );
 }

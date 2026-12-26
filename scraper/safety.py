@@ -21,11 +21,10 @@ have no route to private services (see the deployment notes).
 
 import asyncio
 import ipaddress
-import os
 import socket
 from urllib.parse import urlsplit
 
-from scraper.public import is_public
+from scraper.public import env_flag, is_public
 
 ALLOWED_SCHEMES = ("http", "https")
 #: Names that always mean "this machine or its network", whatever they resolve to.
@@ -44,10 +43,11 @@ def allow_private() -> bool:
     """
     if is_public():
         return False
-    return os.environ.get("MARKPULL_ALLOW_PRIVATE", "").strip().lower() in ("1", "true", "yes")
+    return env_flag("MARKPULL_ALLOW_PRIVATE")
 
 
-def _is_public(address: str) -> bool:
+def address_is_public(address: str) -> bool:
+    """Whether an IP address (as text) is on the public internet."""
     try:
         ip = ipaddress.ip_address(address.split("%")[0])  # an IPv6 zone id ("fe80::1%eth0") is dropped
     except ValueError:
@@ -55,11 +55,6 @@ def _is_public(address: str) -> bool:
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
         ip = ip.ipv4_mapped  # ::ffff:127.0.0.1 is 127.0.0.1
     return ip.is_global and not ip.is_multicast
-
-
-def address_is_public(address: str) -> bool:
-    """Whether an IP address (as text) is on the public internet."""
-    return _is_public(address)
 
 
 def check_public_url(url: str) -> None:
@@ -82,7 +77,7 @@ def check_public_url(url: str) -> None:
         found = {item[4][0] for item in socket.getaddrinfo(host, None)}
     except OSError:
         raise UnsafeURLError("That web address could not be found. Check it for typing mistakes.") from None
-    if not found or not all(_is_public(address) for address in found):
+    if not found or not all(address_is_public(address) for address in found):
         raise UnsafeURLError("That address is on this server's own network, so it can't be scraped.")
 
 

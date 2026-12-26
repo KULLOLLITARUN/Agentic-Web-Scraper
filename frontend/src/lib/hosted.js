@@ -1,10 +1,10 @@
 // A hosted build (VITE_PUBLIC=1) talks to a public server. That server makes
 // every visitor bring their own AI key and caps the work per request.
 // A local build leaves all of this off and behaves as before.
-export const HOSTED = import.meta.env.VITE_PUBLIC === '1';
+export const HOSTED = import.meta.env?.VITE_PUBLIC === '1';
 
 // Where a visitor can get a key. Optional; no link is shown when unset.
-export const KEY_LINK = import.meta.env.VITE_KEY_LINK || '';
+export const KEY_LINK = import.meta.env?.VITE_KEY_LINK || '';
 
 // The server's ceilings (api/limits.py). Going over gives a 400.
 export const CEILINGS = { maxPages: 3, maxScrolls: 8, retries: 3, loadMore: 3, maxChars: 60000 };
@@ -23,6 +23,7 @@ export function limitOptions(o) {
     headless: true,
     browser: 'chromium',
     readMode: 'model',
+    allowBadCerts: false,
   };
 }
 

@@ -1,4 +1,5 @@
-import { buildXlsx } from './xlsx';
+import { isEmpty } from './records.js';
+import { buildXlsx } from './xlsx.js';
 
 function download(filename, content, type) {
   const blob = new Blob([content], { type });
@@ -27,25 +28,38 @@ export function columnsOf(rows) {
   return [...seen];
 }
 
-export function downloadCsv(data) {
-  const rows = toRows(data);
-  if (!rows.length) return;
+/** Rows as objects: a list of plain values becomes one "value" column. */
+const asRecords = (rows) => (rows.every((r) => r && typeof r === 'object' && !Array.isArray(r)) ? rows : rows.map((value) => ({ value })));
+
+// A spreadsheet runs CSV text that starts like this as a formula (some versions
+// take the full-width signs too), and a page can hold any text.
+const FORMULA = /^(\s*[=+\-@＝＋－＠]|[\t\r\n])/;
+// "-5", "+3.5", "-1,200.50", "-10%" and a lone "-" mean what they say.
+const PLAIN = /^\s*([+-]?\d[\d,]*(\.\d+)?%?|-)\s*$/;
+/** Website text with a ' in front when a spreadsheet would run it, so it is shown as text. */
+const asText = (text) => (FORMULA.test(text) && !PLAIN.test(text) ? `'${text}` : text);
+
+function csvCell(v) {
+  const text = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : typeof v === 'string' ? asText(v) : String(v);
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+export function toCsv(data) {
+  const rows = asRecords(toRows(data));
   const cols = columnsOf(rows);
-  const cell = (v) => {
-    const text = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
-    return `"${text.replace(/"/g, '""')}"`;
-  };
-  const csv = [cols.map(cell).join(','), ...rows.map((r) => cols.map((c) => cell(r?.[c])).join(','))].join('\n');
-  download(`scrape-${stamp()}.csv`, csv, 'text/csv;charset=utf-8');
+  return [cols, ...rows.map((r) => cols.map((c) => r[c]))].map((line) => line.map(csvCell).join(',')).join('\n');
+}
+
+const BOM = '\uFEFF'; // tells Excel the file is UTF-8, so é, ₹ and other scripts are read right
+
+export function downloadCsv(data) {
+  if (toRows(data).length) download(`scrape-${stamp()}.csv`, BOM + toCsv(data), 'text/csv;charset=utf-8');
 }
 
 export function downloadXlsx(data) {
-  const rows = toRows(data);
+  const rows = asRecords(toRows(data));
   if (!rows.length) return;
-  // A list of plain values (not objects) becomes one "value" column.
-  const objects = rows.every((r) => r && typeof r === 'object' && !Array.isArray(r));
-  const sheetRows = objects ? rows : rows.map((value) => ({ value }));
-  download(`scrape-${stamp()}.xlsx`, buildXlsx(sheetRows, columnsOf(sheetRows)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  download(`scrape-${stamp()}.xlsx`, buildXlsx(rows, columnsOf(rows)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
 }
 
 export function downloadJson(data) {
@@ -57,10 +71,6 @@ export function fillRate(data) {
   const rows = toRows(data);
   const cols = columnsOf(rows);
   if (!rows.length || !cols.length) return null;
-  let filled = 0;
-  for (const row of rows) for (const c of cols) {
-    const v = row?.[c];
-    if (v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && v.length === 0)) filled += 1;
-  }
+  const filled = rows.reduce((sum, row) => sum + cols.filter((c) => !isEmpty(row?.[c])).length, 0);
   return filled / (rows.length * cols.length);
 }

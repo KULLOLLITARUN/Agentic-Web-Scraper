@@ -30,9 +30,12 @@ class RobotsDisallowed(Exception):
 
 
 class RobotsChecker:
-    def __init__(self, user_agent: str = USER_AGENT, transport: httpx.AsyncBaseTransport | None = None) -> None:
+    def __init__(self, user_agent: str = USER_AGENT, transport: httpx.AsyncBaseTransport | None = None,
+                 verify: bool = True) -> None:
         self.user_agent = user_agent
         self._transport = transport
+        #: False reads the file from a site with a bad certificate too, so its rules still count.
+        self._verify = verify
         #: origin -> parsed rules, or None when the file couldn't be read.
         self._rules: dict[str, RobotFileParser | None] = {}
 
@@ -65,7 +68,7 @@ class RobotsChecker:
     async def _load(self, origin: str) -> RobotFileParser | None:
         try:
             async with httpx.AsyncClient(
-                transport=self._transport, timeout=TIMEOUT, follow_redirects=True,
+                transport=self._transport, verify=self._verify, timeout=TIMEOUT, follow_redirects=True,
                 headers={"User-Agent": self.user_agent},
             ) as client:
                 response = await client.get(f"{origin}/robots.txt")

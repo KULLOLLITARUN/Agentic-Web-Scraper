@@ -49,6 +49,7 @@ def test_settings_are_passed_to_pipeline(client):
             "max_chars": 30000,
             "use_cache": False,
             "respect_robots": False,
+            "allow_bad_certs": True,
         },
     )
 
@@ -58,6 +59,7 @@ def test_settings_are_passed_to_pipeline(client):
         "read_mode": "model",
         "use_cache": False,
         "respect_robots": False,
+        "allow_bad_certs": True,
         "max_retries": 3,
         "model": "openai/gpt-oss-20b",
         "api_key": "k",
@@ -205,6 +207,7 @@ def test_cache_and_robots_checks_are_on_by_default(client):
 
     assert FakePipeline.last_kwargs["use_cache"] is True
     assert FakePipeline.last_kwargs["respect_robots"] is True
+    assert FakePipeline.last_kwargs["allow_bad_certs"] is False
 
 
 def test_browser_defaults_to_chromium_and_is_passed_on(client):

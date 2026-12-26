@@ -8,6 +8,7 @@ const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 // Characters XML 1.0 can't hold (control codes) are dropped.
 const esc = (s) =>
   String(s)
+    // eslint-disable-next-line no-control-regex -- they are what is being removed
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
