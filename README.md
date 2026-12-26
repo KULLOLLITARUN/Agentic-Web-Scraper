@@ -95,7 +95,7 @@ The model provider sits behind one module (`scraper/brain.py`). Today it's Groq 
 
 ## Quick start
 
-**Needs:** Python 3.10+ (tested on 3.12), Node.js 18+, a free [Groq API key](https://console.groq.com/keys).
+**Needs:** Python 3.10+ (tested on 3.12), Node.js 20.19+ (or 22.12+), a free [Groq API key](https://console.groq.com/keys).
 
 ```bash
 git clone https://github.com/KULLOLLITARUN/Agentic-Web-Scraper.git
