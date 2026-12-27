@@ -394,7 +394,8 @@ class ScraperPipeline:
         self._emit("step", step="distill", html_chars=len(raw_html))
         # BeautifulSoup parsing is CPU-bound; keep it off the event loop.
         cleaned: str = await asyncio.to_thread(
-            self._distiller.distill, raw_html, url, markdown=self._markdown, **wanted_attributes(schema_description)
+            self._distiller.distill, raw_html, url, markdown=self._markdown, request=schema_description,
+            **wanted_attributes(schema_description),
         )
         logger.info("       %d chars after distillation", len(cleaned))
 

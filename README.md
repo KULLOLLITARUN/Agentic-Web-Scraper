@@ -43,6 +43,7 @@ Type a sentence: **From** `books.toscrape.com` **get** `every book with its titl
 - **See where each record came from.** A screenshot of the page with every record marked and numbered. Hover or click a record to jump to it on the page; records that couldn't be placed say so.
 - **Open the real item.** Each record gets a ↗ link to its own page (the product, story or listing), taken from the page itself, not guessed by the model.
 - **Pages that move.** JavaScript-heavy sites are rendered in Chromium; the page is scrolled for lazy content, cookie banners are dismissed, and *Load more* / *Show more* buttons are pressed (up to 3 times by default).
+- **Facts the page hides.** Many sites describe their items for search engines (schema.org JSON-LD): exact dates, scores, postcodes. When an item on the page has such facts that you can't see there, they are put next to it for the model to use.
 - **Many pages.** Follow "next page" links for up to 10 pages and get one combined list.
 - **Long pages.** Long text is read in overlapping parts and merged. If the model stops before the end of a list (it can skip a run of look-alike items), the rest of the page is read again.
 - **Work with the results.** Filter and sort any field; export CSV, Excel (.xlsx) or JSON. Exports follow the filter and sort. In a CSV, text that a spreadsheet would run as a formula (it starts with `=`, `+`, `-` or `@`) gets a `'` in front, and the file starts with a UTF-8 marker (read it with `utf-8-sig` in Python); Excel and JSON files hold the exact text.
