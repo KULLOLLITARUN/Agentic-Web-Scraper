@@ -9,6 +9,8 @@ from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
 
+from scraper.pagedata import attach_facts, described_items
+
 REMOVE_TAGS = [
     "script", "style", "meta", "link", "noscript",
     "footer", "nav", "aside", "iframe",
@@ -86,6 +88,7 @@ class Distiller:
         keep_links: bool = False,
         keep_image_urls: bool = False,
         markdown: bool = False,
+        request: str = "",
     ) -> str:
         """Parse *raw_html* and return sanitised plain text (or markdown, see below).
 
@@ -104,6 +107,8 @@ class Distiller:
            elements with data-like classes become ``[star-rating Three]``.
            With *keep_links*, links become ``text <absolute url>`` (each URL
            shown once); with *keep_image_urls*, images get ``<src>`` too.
+           Facts the page only gives to search engines are added after the
+           item they describe (see :mod:`scraper.pagedata`).
         5. Extract text with ``\\n`` separator and per-element stripping.
         6. Collapse consecutive blank lines to a single blank line.
         7. Truncate to ``max_chars`` characters, appending
@@ -122,11 +127,14 @@ class Distiller:
             keep_links: Include link targets. See :func:`wanted_attributes`.
             keep_image_urls: Include image ``src`` URLs.
             markdown: Keep headings, lists and tables as markdown.
+            request: What the user asked for, to pick which of those facts to add.
 
         Returns:
             Clean, human-readable text suitable for LLM consumption.
         """
         soup = BeautifulSoup(raw_html, "lxml")
+
+        described = described_items(soup)  # read before the scripts are removed
 
         # Remove noisy structural / resource tags
         for tag_name in REMOVE_TAGS:
@@ -140,6 +148,8 @@ class Distiller:
         # Remove HTML comments
         for comment in soup.find_all(string=lambda text: isinstance(text, Comment)):
             comment.extract()
+
+        attach_facts(soup, described, base_url, request)
 
         # Surface data stored in attributes (order matters: links flatten
         # their contents, so images/titles inside them are handled first).
