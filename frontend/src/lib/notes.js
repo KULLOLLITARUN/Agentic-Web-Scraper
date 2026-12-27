@@ -6,6 +6,7 @@ const KINDS = [
   { id: 'fallback', test: /backup model answered|was unavailable/, title: 'Backup model used', hint: 'It can miss items.', action: 'rerun' },
   { id: 'length', test: /hit its length limit/, title: 'Output cut short', hint: 'The model ran out of room; items after the cut are missing.' },
   { id: 'mismatch', test: /didn't match your fields/, title: "Some values don't match your fields", hint: 'Check the field types.' },
+  { id: 'decimals', test: /has decimals on the page/, title: 'Exact numbers kept' },
   { id: 'cutoff', test: /cut off at|Only the first/, title: 'Page text cut off', hint: 'Items further down may be missing.', action: 'settings' },
   { id: 'short', test: /Only \d+ records here/, title: 'Fewer records than earlier pages', hint: 'It was read twice; the page may be shorter, or some were missed.', action: 'rerun' },
   { id: 'stopped', test: /Stopped after page/, title: 'Stopped early', hint: 'Something went wrong after that; the records from the finished pages are kept.', action: 'continue' },

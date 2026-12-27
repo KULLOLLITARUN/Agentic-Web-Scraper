@@ -410,6 +410,21 @@ def test_schema_has_every_field_nullable_and_wraps_a_list():
     assert record["properties"]["tags"] == {"type": ["array", "null"]}
 
 
+def test_a_whole_number_field_leaves_room_for_decimals():
+    # Held to "integer" the model can only cut 51.77 to 51, and no check can see it.
+    record = brain_module.build_response_schema({"price": "int"}, expect_list=False)
+
+    assert record["properties"]["price"] == {"type": ["number", "null"]}
+
+
+def test_the_prompt_asks_to_keep_decimals():
+    b, fake = make_brain(["[]"])
+    calls = spy_on(fake)
+    extract_typed(b)
+
+    assert "51.77 stays 51.77" in calls[0]["messages"][-1]["content"]
+
+
 def test_single_record_schema_is_not_wrapped():
     schema = brain_module.build_response_schema(FIELDS, expect_list=False)
 

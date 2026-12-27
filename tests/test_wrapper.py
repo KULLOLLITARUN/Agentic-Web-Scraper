@@ -52,6 +52,23 @@ def test_a_wrapper_learned_on_one_page_reads_another_exactly():
     assert got == records(ROWS_B)
 
 
+def stock_page(*stocks):
+    return page([(f"Item number {i}", 1.0 + i, s, "One", ["a"]) for i, s in enumerate(stocks)])
+
+
+def test_a_whole_number_field_keeps_the_decimals_it_reads():
+    got, why = apply(stock_page(3, 4.5, 7), learned())
+    assert why is None
+    assert [r["stock"] for r in got] == [3, 4.5, 7]
+
+
+@pytest.mark.parametrize("text", ["1.299", "2.000", "1.049,50", "1.234.567"])
+def test_dots_that_can_be_thousands_are_left_to_the_model(text):
+    got, why = apply(stock_page(3, text, 7), learned())
+    assert got is None
+    assert "stock" in why and text in why
+
+
 def test_types_follow_the_request_not_the_text():
     got, _ = apply(page(ROWS_B), learned())
     assert isinstance(got[0]["stock"], int) and isinstance(got[0]["price"], float)

@@ -179,3 +179,10 @@ test('a field left blank by saved selectors is one note for all pages', () => {
   const notes = groupNotes([`Page 2: ${said}`, `Page 3: ${said}`]);
   assert.deepEqual([notes.length, notes[0].title, notes[0].where], [1, 'Fields left blank', 'pages 2–3']);
 });
+
+test('whole-number fields that turned out to have decimals are one note that says which', () => {
+  const said = ['price', 'weight'].map((name) => `"${name}" has decimals on the page, so the exact numbers were kept instead of whole ones.`);
+  const [note, ...rest] = groupNotes(said);
+  assert.equal(rest.length, 0);
+  assert.deepEqual([note.title, note.summary, note.details], ['Exact numbers kept', said.join(' '), []]);
+});

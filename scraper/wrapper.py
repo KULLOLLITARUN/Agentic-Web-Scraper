@@ -129,6 +129,12 @@ def _number(text: str | None) -> float | None:
         return None
 
 
+def _dotted_thousands(text: str) -> bool:
+    """Whether the number in *text* is written like "1.299" or "1.049,50", which :func:`_number` reads as 1.299."""
+    m = re.search(r"\d[\d.,]*", text)
+    return bool(m and re.fullmatch(r"\d{1,3}(?:\.\d{3})+(?:,\d+)?[.,]?", m.group()))
+
+
 def _same(read: Any, wanted: Any, kind: str) -> bool:
     if kind in ("num", "int"):
         try:
@@ -395,6 +401,8 @@ def apply(html: str, wrapper: Wrapper) -> tuple[list[dict[str, Any]] | None, str
                 rec[name] = got
             elif got in (None, ""):
                 rec[name] = None
+            elif kind == "int" and _dotted_thousands(got):
+                return None, f'"{name}" has a number that can be read in two ways ({got.strip()[:40]})'
             elif kind in ("num", "int"):
                 value = _number(got)
                 rec[name] = int(value) if kind == "int" and value is not None and value == int(value) else value

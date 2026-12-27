@@ -1,6 +1,8 @@
 import pytest
 
-from scraper.validator import SchemaMismatchError, ValidationError, Validator, fully_typed_fields, parse_schema_fields
+from scraper.validator import (
+    SchemaMismatchError, ValidationError, Validator, fields_with_decimals, fully_typed_fields, parse_schema_fields,
+)
 
 
 @pytest.fixture
@@ -126,6 +128,23 @@ def test_unambiguous_values_are_converted(v):
     assert data == [{"rank": 3, "points": 1234, "price": 12.5, "ok": True, "title": "42"}]
 
 
+def test_a_whole_number_field_keeps_decimals_and_names_the_field(v):
+    schema = "price (integer), rank (int), rating (float)"
+    data = v.run_all(
+        '[{"price": 51.77, "rank": 1.0, "rating": 4.5}, {"price": "53.74", "rank": 2, "rating": 4.1}]',
+        schema_description=schema,
+    )
+
+    assert data == [{"price": 51.77, "rank": 1, "rating": 4.5}, {"price": 53.74, "rank": 2, "rating": 4.1}]
+    assert isinstance(data[0]["rank"], int)
+    assert fields_with_decimals(data, parse_schema_fields(schema)) == ["price"]
+
+
+@pytest.mark.parametrize("data", [None, [], "text", [None, "x"], {"price": None}, [{"price": True}, {}], [{"price": 5}]])
+def test_no_decimals_to_name(data):
+    assert fields_with_decimals(data, {"price": "int"}) == []
+
+
 def test_null_is_always_allowed(v):
     data = v.run_all('[{"title": "x", "points": null}]', schema_description="points (int)")
     assert data == [{"title": "x", "points": None}]
@@ -139,7 +158,8 @@ def test_null_is_always_allowed(v):
         ('{"price": "$12.99"}', '"price" should be a number, got "$12.99"'),
         ('{"price": "1,2,3"}', '"price" should be a number, got "1,2,3"'),
         ('{"price": true}', '"price" should be a number, got true'),
-        ('{"rank": 2.5}', '"rank" should be a whole number, got 2.5'),
+        ('{"rank": "1.299"}', '"rank" should be a whole number, got "1.299"'),
+        ('{"rank": Infinity}', '"rank" should be a whole number, got Infinity'),
         ('{"tags": "a, b"}', '"tags" should be a list, got "a, b"'),
         ('{"ok": "maybe"}', '"ok" should be true/false, got "maybe"'),
         ('{"other": 1}', 'missing "price"'),
