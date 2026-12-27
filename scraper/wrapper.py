@@ -25,11 +25,12 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 import diskcache
 from bs4 import BeautifulSoup, Tag
+from soupsieve import escape
 
 #: Quote marks that sites put around text the model leaves out.
 _QUOTES = "\u201c\u201d\"' "
@@ -65,12 +66,22 @@ class Wrapper:
 
     item: str
     fields: dict[str, dict[str, str]]  # name -> {"sel", "get", "type"}
-    fill: dict[str, float]  # share of records that had each field when learned
+    fill: dict[str, float]  # share of records that had each field when learned, in the order asked for
     learned_n: int = 0
     uses: int = 0  # pages read with it
     rejects: int = 0  # pages it did not fit
     drifts: int = 0  # spot-checks where it disagreed with the model
     previous: dict[str, Any] | None = None  # the wrapper this one replaced, to go back to
+
+    @property
+    def names(self) -> list[str]:
+        """Every field of the request, in order, with those that have no selector."""
+        return list(dict.fromkeys([*self.fill, *self.fields]))
+
+    @property
+    def blank(self) -> list[str]:
+        """Fields that were empty in every record when this was learned, so there was nothing to learn from."""
+        return [name for name in self.names if name not in self.fields]
 
     @property
     def health(self) -> float:
@@ -185,11 +196,22 @@ def _read_raw(el: Tag, getter: str) -> str:
     return ""
 
 
-def _read(block: Tag, spec: dict[str, str]) -> Any:
+def _read_uncut(el: Tag, getter: str) -> str:
+    """:func:`_read_raw`, with text the site cut off ("Acer Aspire A5...") taken in full from the element's ``title``.
+
+    Only some titles are long enough to be cut off. When none was on the page the
+    selectors were learned from, the text and the ``title`` looked equally good there.
+    """
+    text = _read_raw(el, getter)
+    head, full = _cut_head(text), el.get("title")
+    return full if head and isinstance(full, str) and _norm(full).startswith(head) else text
+
+
+def _read(block: Tag, spec: dict[str, str], read: Callable[[Tag, str], str] = _read_raw) -> Any:
     if spec["type"] == "list":
-        return [_read_raw(e, spec["get"]) for e in block.select(spec["sel"])]
+        return [read(e, spec["get"]) for e in block.select(spec["sel"])]
     el = block.select_one(spec["sel"])
-    return _read_raw(el, spec["get"]) if el is not None else None
+    return read(el, spec["get"]) if el is not None else None
 
 
 # ── learning ─────────────────────────────────────────────────────────────────
@@ -205,9 +227,9 @@ def _path(el: Tag, block: Tag) -> list[Tag]:
 
 def _step_forms(el: Tag) -> list[str]:
     classes = el.get("class", [])
-    forms = [f"{el.name}.{c}" for c in classes]
+    forms = [f"{el.name}.{escape(c)}" for c in classes]  # "md:flex" and "#fff" are class names too
     if len(classes) > 1:
-        forms.append(el.name + "".join(f".{c}" for c in classes))
+        forms.append(el.name + "".join(f".{escape(c)}" for c in classes))
     forms.append(el.name)
     return forms
 
@@ -223,7 +245,7 @@ def _selectors_for(el: Tag, block: Tag) -> list[str]:
         for parent in _step_forms(steps[-2]):
             for tail in last:
                 found += [f"{parent} > {tail}", f"{parent} {tail}"]
-    found += ["." + c for c in steps[-1].get("class", [])]
+    found += ["." + escape(c) for c in steps[-1].get("class", [])]
     return list(dict.fromkeys(found))
 
 
@@ -304,6 +326,8 @@ def learn(html: str, records: list[Any], types: dict[str, str] | None = None) ->
 
     spec: dict[str, dict[str, str]] = {}
     for name in names:
+        if all(_empty(r.get(name)) for r in records):
+            continue  # read as empty on later pages too; see Wrapper.blank
         kind = kinds[name]
         votes: Counter[tuple[str, str]] = Counter()
         for rec, block in pairs[:VOTERS]:
@@ -343,7 +367,7 @@ def learn(html: str, records: list[Any], types: dict[str, str] | None = None) ->
             return None, f'no selector reads "{name}" the way the model did'
         spec[name] = {"sel": chosen[1], "get": chosen[2], "type": kind}
 
-    item = tag + "".join(f".{c}" for c in classes)
+    item = tag + "".join(f".{escape(c)}" for c in classes)
     fill = {name: sum(1 for r in records if not _empty(r.get(name))) / n for name in names}
     return Wrapper(item, spec, fill, n), "ok"
 
@@ -360,8 +384,12 @@ def apply(html: str, wrapper: Wrapper) -> tuple[list[dict[str, Any]] | None, str
     records: list[dict[str, Any]] = []
     for block in blocks:
         rec: dict[str, Any] = {}
-        for name, spec in wrapper.fields.items():
-            got = _read(block, spec)
+        for name in wrapper.names:
+            spec = wrapper.fields.get(name)
+            if spec is None:
+                rec[name] = None
+                continue
+            got = _read(block, spec, _read_uncut)
             kind = spec["type"]
             if kind == "list":
                 rec[name] = got
@@ -386,7 +414,7 @@ def agreement(wrapper: Wrapper, read: list[dict[str, Any]], model: list[Any]) ->
     Records one side has and the other lacks count as all wrong, so a wrapper
     that finds too few or too many items disagrees too.
     """
-    names = list(wrapper.fields)
+    names = wrapper.names
     total = max(len(read), len(model)) * len(names)
     if not total:
         return 1.0
@@ -394,10 +422,12 @@ def agreement(wrapper: Wrapper, read: list[dict[str, Any]], model: list[Any]) ->
     for mine, theirs in zip(read, model):
         theirs = theirs if isinstance(theirs, dict) else {}
         for name in names:
-            a, b, kind = mine.get(name), theirs.get(name), wrapper.fields[name]["type"]
+            a, b = mine.get(name), theirs.get(name)
             if _empty(a) or _empty(b):
                 same += _empty(a) and _empty(b)
-            elif kind == "list":
+                continue
+            kind = wrapper.fields[name]["type"]
+            if kind == "list":
                 same += isinstance(b, list) and sorted(_norm(x) for x in a) == sorted(_norm(x) for x in b)
             else:
                 same += _agrees(a, b, kind)

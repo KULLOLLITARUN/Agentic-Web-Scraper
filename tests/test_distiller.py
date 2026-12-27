@@ -255,3 +255,31 @@ def test_a_label_that_is_data_for_programs_is_left_out(markdown):
 ])
 def test_a_label_in_words_is_kept_even_with_signs_in_it(label):
     assert f"[{label}]" in Distiller().distill(f'<span title="{label.replace("&", "&amp;")}">x</span>')
+
+
+# ── footers ─────────────────────────────────────────────────────────────────
+SITE_FOOTER = '<footer class="site"><p>About us</p></footer>'
+
+
+@pytest.mark.parametrize("item", ["<li>{}</li>", "<article>{}</article>", '<div class="card">{}</div>'])
+def test_the_footer_of_each_item_is_kept_and_the_sites_own_is_not(item):
+    cards = "".join(item.format(f"<h3>Plugin {n}</h3><footer class='by'>Author {n}</footer>") for n in (1, 2, 3))
+    text = Distiller().distill(f"<main>{cards}</main>{SITE_FOOTER}")
+
+    assert text.splitlines() == ["Plugin 1", "Author 1", "Plugin 2", "Author 2", "Plugin 3", "Author 3"]
+
+
+def test_lists_and_small_footers_inside_the_sites_footer_go_with_it():
+    inner = "<ul>" + "<li><footer>Imprint</footer></li>" * 4 + "</ul>"
+    assert Distiller().distill(f"<p>Text</p><footer>{inner}</footer>") == "Text"
+
+
+def test_a_site_footer_without_a_class_is_not_taken_for_a_cards():
+    cards = "".join(f'<div class="card">Card {n}<footer>By {n}</footer></div>' for n in (1, 2, 3))
+    text = Distiller().distill(f"<body>{cards}<footer>About us</footer></body>")
+
+    assert text.splitlines() == ["Card 1", "By 1", "Card 2", "By 2", "Card 3", "By 3"]
+
+
+def test_a_page_with_two_footers_of_its_own_keeps_neither():
+    assert Distiller().distill(f"<main><p>Text</p></main>{SITE_FOOTER}{SITE_FOOTER}") == "Text"
