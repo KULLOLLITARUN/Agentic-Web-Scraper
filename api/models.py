@@ -53,7 +53,7 @@ class ScrapeRequest(BaseModel):
     )
     browser: Literal["chromium", "camoufox"] = Field(
         default="chromium",
-        description="'camoufox' uses a stealth Firefox for sites that block Chromium (optional install: see requirements-camoufox.txt).",
+        description="'camoufox' uses a stealth Firefox for sites that block Chromium (optional install: see requirements-camoufox.txt). When it is installed and a site blocks Chromium, it is used by itself.",
     )
     screenshots: bool = Field(
         default=True,

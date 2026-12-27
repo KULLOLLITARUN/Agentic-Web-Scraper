@@ -192,7 +192,7 @@ Optional fields:
 | `use_cache` | `true` | reuse the answer when the same page text and fields were read before (kept 7 days in `.cache/`) |
 | `api_key` | from `.env` | use another key for this request |
 
-**Streaming.** `POST /scrape/stream` takes the same body and returns one JSON event per line as the run goes: `step`, `retry`, `part_done`, `loaded_more`, `page_done` (with that page's records), `warning`, `screenshot`, `highlights`, then `result` or `error`. The app is built on this. Closing the connection stops the run.
+**Streaming.** `POST /scrape/stream` takes the same body and returns one JSON event per line as the run goes: `step`, `retry`, `part_done`, `loaded_more`, `browser_switched`, `page_done` (with that page's records), `warning`, `screenshot`, `highlights`, then `result` or `error`. The app is built on this. Closing the connection stops the run.
 
 **CLI.**
 
@@ -258,6 +258,7 @@ python -m camoucat fetch          # downloads its Firefox build, about 100 MB
 
 Then choose **Stealth browser (Camoufox)** under Advanced in the app, `"browser": "camoufox"` in the API, or `--browser camoufox` on the command line.
 
+- **Used by itself when needed.** Once it's installed, a page that shows Chromium a bot check is opened again in Camoufox, and once more in a fresh Camoufox if that one is blocked too. The rest of the run stays on it, and a note in the results says so. `robots.txt` is checked first, as always.
 - **Not a guarantee.** On Cloudflare's own demo check it passed in about 9 seconds on most launches and not at all on some (about one in three). Chromium never passed it. When a check isn't passed, the run stops with a message saying so instead of reading the check page as data.
 - **Slower.** A Camoufox run takes a few seconds longer than the same page in Chromium.
 - **Playwright version.** Camoufox needs `playwright<1.63`, so installing it downgrades Playwright to 1.62 (the app and its tests work on it).

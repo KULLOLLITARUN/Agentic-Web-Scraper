@@ -9,6 +9,7 @@ export const initial = {
   step: null,
   startedAt: null, // performance.now() when the run started
   request: null, // { url, schema, maxPages, browser }
+  browser: null, // the browser the backend changed to when a site blocked the first one
   pages: [], // { n, url, status, records, html, text, viaSelectors }
   current: {}, // { page, part, parts, attempt }
   total: 0, // records found so far
@@ -83,6 +84,10 @@ const onEvent = {
   cache_hit: () => ({ ticker: 'Same text and fields as an earlier run: reusing that answer' }),
   screenshot: (state, e) => ({ shots: { ...state.shots, [e.page]: { image: e.image, width: e.width, height: e.height } } }),
   highlights: (state, e) => ({ marks: { ...state.marks, [e.page]: e.boxes } }),
+  browser_switched: (_, e) => ({
+    browser: e.browser,
+    ticker: e.again ? 'Still blocked: trying the stealth browser once more' : 'The site blocked the normal browser: trying the stealth one (Camoufox)',
+  }),
   retry: (state, e) => ({ retries: state.retries + 1, ticker: `Attempt ${e.attempt} didn't match your fields: ${e.error}` }),
   part_done(state, e) {
     const page = state.current.page || 1;

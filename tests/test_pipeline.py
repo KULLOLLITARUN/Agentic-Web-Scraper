@@ -1152,3 +1152,105 @@ def test_a_field_the_selectors_leave_blank_is_reported_on_each_such_page(monkeyp
     assert [w[:7] for w in result["warnings"]] == ["Page 2:", "Page 3:"]
     assert all(f'Left blank by the saved selectors: "{name}"' in w for w in result["warnings"])
     assert all(r[name] is None for r in result["data"])
+
+
+# ── a site that blocks the browser ──────────────────────────────────────────
+
+
+@pytest.fixture
+def browsers(monkeypatch):
+    """Run against a site that shows a check to each browser in ``blocked`` (one entry per launch)."""
+    log = []
+
+    class Site(PagedNavigator):
+        def __init__(self, **options):
+            self.name = options["browser"]
+
+        async def __aenter__(self):
+            log.append(f"open {self.name}")
+            self.blocked = Site.blocked.pop(0) if Site.blocked else False
+            if self.blocked == "no start":
+                raise RuntimeError("Camoufox couldn't start")
+            return self
+
+        async def __aexit__(self, *_):
+            log.append(f"close {self.name}")
+
+        async def fetch(self, url, **_):
+            if self.blocked == "captcha":
+                return "<main><h1>Verify you are human</h1></main>"
+            if self.blocked is True or self.blocked == url:
+                raise pipeline_module.BlockedError(f"{self.name} was blocked")
+            return self.pages[url]
+
+    def go(blocked, installed=True, replies=(names("a", 1), names("b", 1), names("c", 1)), max_pages=1, browser="chromium"):
+        Site.blocked, Site.pages = list(blocked), SITE
+        monkeypatch.setattr(pipeline_module, "Navigator", Site)
+        monkeypatch.setattr(pipeline_module, "camoufox_installed", lambda: installed)
+        p = ScraperPipeline(api_key="test-key")
+        p._brain = FakeBrain(replies)
+        events = []
+        result = asyncio.run(p.run("https://site.test/1", "name (string)", on_event=events.append, max_pages=max_pages, browser=browser))
+        return result, [e for e in events if e["type"] == "browser_switched"]
+
+    go.log = log
+    return go
+
+
+@pytest.mark.parametrize("block", [True, "captcha"])
+def test_a_blocked_page_is_read_in_camoufox_and_the_result_says_so(browsers, block):
+    result, switches = browsers([block])
+
+    assert result["items_count"] == 1
+    assert browsers.log == ["open chromium", "close chromium", "open camoufox", "close camoufox"]  # never two at once
+    assert [(s["page"], s["browser"], s["again"]) for s in switches] == [(1, "camoufox", False)]
+    assert result["warnings"] == ["The site blocked the normal browser, so the stealth browser (Camoufox) was used."]
+
+
+@pytest.mark.parametrize("block", [True, "captcha"])
+def test_camoufox_gets_one_fresh_launch_and_then_the_run_stops(browsers, block):
+    assert browsers([block, block])[0]["items_count"] == 1
+    browsers.log.clear()
+    with pytest.raises(pipeline_module.BlockedError):
+        browsers([block] * 9)
+    assert browsers.log.count("open camoufox") == browsers.log.count("close camoufox") == 2
+
+
+def test_the_rest_of_the_run_stays_on_camoufox(browsers):
+    result, switches = browsers(["https://site.test/2"], max_pages=3)
+
+    assert result["pages_scraped"] == 3 and len(switches) == 1
+    assert browsers.log == ["open chromium", "close chromium", "open camoufox", "close camoufox"]
+    assert result["warnings"] == ["The site blocked the normal browser, so the stealth browser (Camoufox) was used from page 2 on."]
+
+
+def test_without_camoufox_the_first_message_is_kept(browsers):
+    with pytest.raises(pipeline_module.BlockedError, match="chromium was blocked"):
+        browsers([True], installed=False)
+    assert browsers.log == ["open chromium", "close chromium"]
+
+
+def test_a_camoufox_that_cannot_start_leaves_the_first_message(browsers):
+    with pytest.raises(pipeline_module.BlockedError, match="chromium was blocked"):
+        browsers([True, "no start"])
+
+
+def test_a_later_page_blocked_everywhere_keeps_the_pages_before_it(browsers):
+    result, _ = browsers(["https://site.test/2"] * 3, max_pages=3)
+
+    assert result["pages_scraped"] == 1
+    assert any("Stopped after page 1" in w for w in result["warnings"])
+
+
+def test_camoufox_asked_for_by_the_user_is_no_switch(browsers):
+    result, switches = browsers([True], browser="camoufox")
+
+    assert result["warnings"] == [] and [s["again"] for s in switches] == [True]
+
+
+def test_other_errors_do_not_open_another_browser(browsers, monkeypatch):
+    monkeypatch.setitem(SITE, "https://site.test/1", None)  # makes reading the page fail
+    with pytest.raises(Exception) as e:
+        browsers([])
+    assert not isinstance(e.value, pipeline_module.BlockedError)
+    assert browsers.log == ["open chromium", "close chromium"]

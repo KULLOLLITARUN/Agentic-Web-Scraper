@@ -10,7 +10,7 @@ import base64
 import logging
 from typing import Any, Callable
 
-from scraper.navigator import Navigator
+from scraper.navigator import BlockedError, Navigator, camoufox_installed
 from scraper.distiller import Distiller, wanted_attributes
 from scraper.brain import Brain, InputTooLargeError, PROMPT_VERSION, SYSTEM_PROMPT
 from scraper.cache import ExtractionCache
@@ -74,6 +74,58 @@ def _open_wrappers() -> WrapperStore | None:
     except Exception as e:  # e.g. a read-only folder: run without learned selectors
         logger.warning("Selector store unavailable, continuing without it: %s", e)
         return None
+
+
+class _RunBrowser:
+    """The browser of one run. When a site blocks it, :meth:`another` opens Camoufox in its place.
+
+    Only one browser is open at a time.
+    """
+
+    def __init__(self, browser: str, **options: Any) -> None:
+        self.name = browser
+        self._options = options
+        self.nav: Navigator | None = None
+        #: Set when Camoufox had to be used although another browser was asked for.
+        self.switched = False
+        #: Camoufox was already opened afresh for the current page.
+        self.relaunched = False
+
+    async def __aenter__(self) -> "_RunBrowser":
+        await self._open(self.name)
+        return self
+
+    async def __aexit__(self, *_: Any) -> None:
+        await self._close()
+
+    async def _open(self, name: str) -> None:
+        nav = Navigator(browser=name, **self._options)
+        await nav.__aenter__()
+        self.nav, self.name = nav, name
+
+    async def _close(self) -> None:
+        nav, self.nav = self.nav, None
+        if nav is not None:
+            await nav.__aexit__(None, None, None)
+
+    async def another(self) -> bool:
+        """Open a browser that may get past the block; False when there is none left to try.
+
+        A fresh Camoufox is worth one more try: whether it passes a check differs
+        from launch to launch.
+        """
+        again = self.name == "camoufox"
+        if self.relaunched if again else not camoufox_installed():
+            return False
+        await self._close()
+        try:
+            await self._open("camoufox")
+        except RuntimeError as e:
+            logger.warning("Camoufox could not be used instead: %s", e)
+            return False
+        self.relaunched = again
+        self.switched = self.switched or not again
+        return True
 
 
 class ScraperPipeline:
@@ -241,8 +293,9 @@ class ScraperPipeline:
         repeats = 0  # "next" pages in a row that showed what an earlier page showed
         self._seen_pages = set()
         self._human_check_text = False
+        told_switched = False
 
-        async with Navigator(headless=headless, browser=browser, allow_bad_certs=self._allow_bad_certs) as nav:
+        async with _RunBrowser(browser, headless=headless, allow_bad_certs=self._allow_bad_certs) as opened:
             while page_url and pages_scraped < max_pages:
                 page = pages_scraped + 1
                 visited.add(page_url)
@@ -253,8 +306,8 @@ class ScraperPipeline:
                         if unchecked:
                             self._warn(warnings, unchecked)
                     usual = min(page_counts) if page_counts and min(page_counts) >= SHORT_PAGE_MIN else None
-                    data, raw_html, page_warnings = await self._scrape_page(
-                        nav, page_url, page, max_pages, schema_description,
+                    data, raw_html, page_warnings = await self._scrape_unblocked(
+                        opened, page_url, page, max_pages, schema_description,
                         expect_list, scroll, max_scrolls, usual=usual, load_more=load_more,
                     )
                 except _RepeatedPage as repeat:
@@ -276,7 +329,13 @@ class ScraperPipeline:
 
                 repeats = 0
                 pages_scraped = page
-                for problem in getattr(nav, "bad_certificates", {}).values():
+                if opened.switched and not told_switched:
+                    told_switched = True
+                    self._warn(warnings, (
+                        "The site blocked the normal browser, so the stealth browser (Camoufox) was used"
+                        + (f" from page {page} on." if page > 1 else ".")
+                    ))
+                for problem in getattr(opened.nav, "bad_certificates", {}).values():
                     if problem not in untrusted:  # once per site, not on every page
                         untrusted.add(problem)
                         self._warn(warnings, f"{problem}. It was opened anyway, as you asked, so check that the records look right.")
@@ -331,6 +390,18 @@ class ScraperPipeline:
             logger.info("No new next page after %s; stopping.", page_url)
             return None
         return next_url
+
+    async def _scrape_unblocked(self, opened: _RunBrowser, url: str, page: int, *args: Any, **options: Any) -> tuple[Any, str, list[str]]:
+        """:meth:`_scrape_page`, tried again in another browser when the site blocks this one."""
+        opened.relaunched = False
+        while True:
+            try:
+                return await self._scrape_page(opened.nav, url, page, *args, **options)
+            except BlockedError as e:
+                logger.info("Blocked in %s: %s", opened.name, e)
+                if not await opened.another():
+                    raise
+                self._emit("browser_switched", page=page, browser=opened.name, again=opened.relaunched)
 
     async def _scrape_page(
         self,
@@ -403,7 +474,8 @@ class ScraperPipeline:
 
         # A human check is not content: say so instead of asking the model about it.
         if is_human_check_page(raw_html, cleaned):
-            raise RuntimeError(HUMAN_CHECK_MESSAGE)
+            self._seen_pages.discard(fingerprint)  # another browser may be shown the same check
+            raise BlockedError(HUMAN_CHECK_MESSAGE)
         self._human_check_text = human_check_in_text(cleaned)
 
         warnings: list[str] = []
