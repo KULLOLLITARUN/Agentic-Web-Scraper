@@ -30,9 +30,10 @@ SYSTEM_PROMPT = (
     "No markdown fences, no explanation, no thinking blocks, just raw JSON."
 )
 
-# Bump when the prompt text or how a reply is requested changes, so cached
+# Bump when the prompt text, how a reply is requested or how a field's type is
+# read (validator.parse_schema_fields) changes, so cached
 # results from the old wording aren't reused (scraper.cache includes it in its key).
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 
 # Multi-model pool with auto-failover.
 # openai/gpt-oss-120b has much higher token throughput than qwen's 1000 OTPM ceiling.
@@ -453,7 +454,7 @@ def build_response_schema(fields: dict[str, str], expect_list: bool = True) -> d
         "properties": {name: {"type": [_JSON_TYPES.get(kind, "string"), "null"]} for name, kind in fields.items()},
         "required": list(fields),
         # The parser only knows fields written as "name (type)"; others the
-        # user asked for (e.g. "in_stock (yes/no)") must still be allowed.
+        # user asked for (e.g. "size (S, M or L)") must still be allowed.
         "additionalProperties": True,
     }
     if not expect_list:

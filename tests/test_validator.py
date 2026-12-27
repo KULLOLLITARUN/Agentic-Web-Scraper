@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 import pytest
 
 from scraper.validator import (
@@ -110,6 +113,22 @@ def test_parses_fields_and_types_from_plain_english():
         "points": "int",
         "tags": "list",
     }
+
+
+@pytest.mark.parametrize("words, kind", json.loads((Path(__file__).parent / "field_types.json").read_text(encoding="utf-8")))
+def test_the_first_type_word_counts(words, kind):  # the app reads the same list in frontend/tests/lib.test.js
+    assert parse_schema_fields(f"Each item: x ({words})") == ({"x": kind} if kind else {})
+
+
+def test_a_text_field_about_a_number_keeps_it_as_written(v):
+    data = v.run_all('[{"phone": "040 2345 6789", "code": "00417"}]',
+                     schema_description="phone (text, the phone number), code (string, the order number)")
+    assert data == [{"phone": "040 2345 6789", "code": "00417"}]
+
+
+def test_yes_no_words_become_true_or_false(v):
+    data = v.run_all('[{"stock": "yes"}, {"stock": "No"}, {"stock": true}]', schema_description="stock (yes/no)")
+    assert [r["stock"] for r in data] == [True, False, True]
 
 
 def test_ignores_parentheses_without_a_type():
@@ -228,7 +247,7 @@ def test_fully_typed_fields_accepts_descriptions_made_only_of_typed_fields(descr
     "description",
     [
         "title (string), author, price (float)",  # author has no type
-        "title (string), in_stock (yes/no)",  # type not recognised
+        "title (string), size (S, M or L)",  # type not recognised
         "every book with its title and price",  # plain words
         "",
     ],

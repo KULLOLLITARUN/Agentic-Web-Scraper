@@ -173,6 +173,27 @@ def test_store_round_trips_and_keys_by_site_and_request(tmp_path):
     assert store.get(key) is None
 
 
+def test_a_wrapper_learned_for_other_types_is_not_used(tmp_path):
+    store = WrapperStore(tmp_path)
+    store.set("k", learned())
+    assert store.get("k", TYPES) is not None
+    assert store.get("k", {**TYPES, "stock": "string"}) is None
+
+
+def test_an_older_wrapper_without_types_is_used_only_when_its_fields_match(tmp_path):
+    store = WrapperStore(tmp_path)
+    old = learned()
+    old.types = None
+    store.set("k", old)
+    assert store.get("k", TYPES) is not None
+    assert store.get("k", {"price": "float"}) is not None  # the other fields had no type in the request
+    assert store.get("k", {**TYPES, "price": "string"}) is None
+    # A phone number asked for as a number came back empty, so it was left blank.
+    old.fill["phone"] = 0.0
+    store.set("k", old)
+    assert store.get("k", {**TYPES, "phone": "string"}) is None
+
+
 def test_a_damaged_stored_wrapper_reads_as_a_miss(tmp_path):
     store = WrapperStore(tmp_path)
     store._cache.set("k", "{not json")

@@ -72,6 +72,7 @@ class Wrapper:
     rejects: int = 0  # pages it did not fit
     drifts: int = 0  # spot-checks where it disagreed with the model
     previous: dict[str, Any] | None = None  # the wrapper this one replaced, to go back to
+    types: dict[str, str] | None = None  # the types asked for when learned; None if learned before this was kept
 
     @property
     def names(self) -> list[str]:
@@ -93,10 +94,24 @@ class Wrapper:
     def failing(self) -> bool:
         return self.rejects + self.drifts >= RETIRE_AFTER and self.health < HEALTHY_BELOW
 
+    def fits_types(self, types: dict[str, str]) -> bool:
+        """Whether this was learned for the same field types as *types* (from the validator).
+
+        The same request can be read as other types than before, when the rules for
+        type words change. A field left blank then may have been asked for as the wrong type.
+        """
+        if self.types is not None:
+            return self.types == types
+        return all(
+            name in self.fields and self.fields[name]["type"] == _TYPE_OF_VALIDATOR.get(kind, "str")
+            for name, kind in types.items() if name in self.names
+        )
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "item": self.item, "fields": self.fields, "fill": self.fill, "learned_n": self.learned_n,
             "uses": self.uses, "rejects": self.rejects, "drifts": self.drifts, "previous": self.previous,
+            "types": self.types,
         }
 
     @classmethod
@@ -104,6 +119,7 @@ class Wrapper:
         return cls(
             data["item"], data["fields"], data["fill"], data.get("learned_n", 0),
             data.get("uses", 0), data.get("rejects", 0), data.get("drifts", 0), data.get("previous"),
+            data.get("types"),
         )
 
     def replacing(self, old: "Wrapper") -> "Wrapper":
@@ -375,7 +391,7 @@ def learn(html: str, records: list[Any], types: dict[str, str] | None = None) ->
 
     item = tag + "".join(f".{escape(c)}" for c in classes)
     fill = {name: sum(1 for r in records if not _empty(r.get(name))) / n for name in names}
-    return Wrapper(item, spec, fill, n), "ok"
+    return Wrapper(item, spec, fill, n, types=dict(types) if types is not None else None), "ok"
 
 
 # ── applying ─────────────────────────────────────────────────────────────────
@@ -459,14 +475,16 @@ class WrapperStore:
         host = (urlparse(url).hostname or "").lower()
         return hashlib.sha256(f"{host}\x00{schema}".encode("utf-8")).hexdigest()
 
-    def get(self, key: str) -> Wrapper | None:
+    def get(self, key: str, types: dict[str, str] | None = None) -> Wrapper | None:
+        """The stored wrapper, or None if there is none or it was learned for other *types*."""
         stored = self._cache.get(key)
         if stored is None:
             return None
         try:
-            return Wrapper.from_dict(json.loads(stored))
+            wrapper = Wrapper.from_dict(json.loads(stored))
         except (ValueError, KeyError, TypeError):
             return None
+        return wrapper if types is None or wrapper.fits_types(types) else None
 
     def set(self, key: str, wrapper: Wrapper) -> None:
         self._cache.set(key, json.dumps(wrapper.to_dict()), expire=self._ttl)

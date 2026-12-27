@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { errorHeading, suggestions } from '../src/lib/advice.js';
 import { migrate } from '../src/lib/config.js';
@@ -20,6 +21,21 @@ test('a field description becomes editable fields and goes back unchanged', () =
     { name: 'tags', type: 'list', note: '' },
   ]);
   assert.equal(buildRequest({ what: 'Each book', fields, useFields: true }), text);
+});
+
+test('the first type word counts, as on the server', () => {
+  const cases = JSON.parse(readFileSync(new URL('../../tests/field_types.json', import.meta.url), 'utf8'));
+  for (const [words, type] of cases) {
+    const fields = parseFields(`Each item: x (${words})`);
+    // "S, M or L" and the like are kept as the field's note.
+    assert.deepEqual([words, fields[0]?.type], [words, type || 'any']);
+    assert.equal(parseFields(buildRequest({ what: 'Each item', fields, useFields: true }))[0].type, type || 'any', words);
+  }
+});
+
+test('text with a note about a number stays text', () => {
+  const fields = [{ name: 'phone', type: 'string', note: 'the phone number' }];
+  assert.deepEqual(parseFields(buildRequest({ what: 'Each shop', fields, useFields: true })), fields);
 });
 
 test('prose is not mistaken for fields', () => {

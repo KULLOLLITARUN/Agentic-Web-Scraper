@@ -51,13 +51,16 @@ MAX_PROBLEMS_REPORTED = 8
 # `name (type ...)`, e.g. "price (float, no currency symbol)" or "tags (list of strings)".
 _FIELD_RE = re.compile(r"([A-Za-z_]\w*)\s*\(([^()]*)\)")
 
-# Checked in order: "list of ints" is a list, not an int.
+# The type word that comes first in the parenthesis counts: "text, the phone number"
+# is text. On a tie the first row here wins, so "string list" is a list. The app has
+# the same rules (frontend/src/lib/schema.js); tests/field_types.json checks both.
 _TYPE_KEYWORDS = [
-    ("list", re.compile(r"\b(list|array)\b")),
-    ("bool", re.compile(r"\bbool(ean)?\b")),
-    ("float", re.compile(r"\b(float|number|decimal|double)\b")),
-    ("int", re.compile(r"\b(int|integer)\b")),
-    ("string", re.compile(r"\b(str|string|text|url)\b")),
+    ("list", re.compile(r"\b(?:\w+ )?(?:list|array)\b")),
+    # "yes/no", but not "yes/no/unknown", which has a third answer.
+    ("bool", re.compile(r"\bbool(?:ean)?\b|\b(?:yes|true)\s*(?:/|\bor\b)\s*(?:no|false)\b(?!\s*/)")),
+    ("int", re.compile(r"\b(?:int|integer|whole[ -]numbers?)\b")),
+    ("float", re.compile(r"\b(?:float|number|decimal|double)\b")),
+    ("string", re.compile(r"\b(?:str|string|text|url)\b")),
 ]
 
 _NUMBER_RE = re.compile(r"-?[\d,]+(?:\.\d+)?")
@@ -76,11 +79,9 @@ def parse_schema_fields(schema_description: str) -> dict[str, str]:
     """
     fields: dict[str, str] = {}
     for name, spec in _FIELD_RE.findall(schema_description or ""):
-        spec = spec.lower()
-        for type_name, pattern in _TYPE_KEYWORDS:
-            if pattern.search(spec):
-                fields[name] = type_name
-                break
+        found = [(m.start(), type_name) for type_name, pattern in _TYPE_KEYWORDS if (m := pattern.search(spec.lower()))]
+        if found:
+            fields[name] = min(found, key=lambda f: f[0])[1]
     return fields
 
 
@@ -89,8 +90,8 @@ def fully_typed_fields(schema_description: str) -> dict[str, str]:
 
     A JSON schema forbids the model from adding fields, so it is only safe
     when the description is nothing but typed fields ("Each book: title
-    (string), price (float)"). Anything else (an untyped name, "in_stock
-    (yes/no)", plain prose) returns ``{}`` and the model is left unconstrained.
+    (string), price (float)"). Anything else (an untyped name, "size
+    (S, M or L)", plain prose) returns ``{}`` and the model is left unconstrained.
     """
     text = schema_description or ""
     matches = _FIELD_RE.findall(text)
