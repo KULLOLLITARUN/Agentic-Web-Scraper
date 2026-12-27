@@ -22,7 +22,8 @@ from scraper.pagination import find_next_page, page_fingerprint
 from scraper.robots import RobotsChecker, RobotsDisallowed
 from scraper.safety import UnsafeURLError
 from scraper.validator import (
-    EmptyResultError, SchemaMismatchError, Validator, ValidationError, fully_typed_fields, parse_schema_fields,
+    EmptyResultError, SchemaMismatchError, Validator, ValidationError, fields_with_decimals, fully_typed_fields,
+    parse_schema_fields,
 )
 from scraper.wrapper import (
     SPOT_CHECK_AGREEMENT, SPOT_CHECK_EVERY, Wrapper, WrapperStore, agreement,
@@ -321,6 +322,7 @@ class ScraperPipeline:
         self._seen_pages = set(seen_pages)
         self._human_check_text = False
         told_switched = False
+        told_decimals: set[str] = set()
 
         async def distill(html: str, address: str) -> str:
             return await self._distill(html, address, schema_description)
@@ -376,6 +378,10 @@ class ScraperPipeline:
                         self._warn(warnings, f"{problem}. It was opened anyway, as you asked, so check that the records look right.")
                 for message in page_warnings:
                     self._warn(warnings, prefix + message)
+                for name in fields_with_decimals(data, parse_schema_fields(schema_description)):
+                    if name not in told_decimals:  # once per field, not on every page
+                        told_decimals.add(name)
+                        self._warn(warnings, f'"{name}" has decimals on the page, so the exact numbers were kept instead of whole ones.')
                 if expect_list:
                     if page in self.fast_read:
                         await self._emit_links(page, start_items + len(items), data, raw_html, fast.address or page_url)

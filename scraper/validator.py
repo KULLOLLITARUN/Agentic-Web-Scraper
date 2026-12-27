@@ -5,6 +5,7 @@ Self-healing validation engine for LLM JSON responses.
 """
 
 import json
+import math
 import re
 from typing import Any
 
@@ -61,6 +62,8 @@ _TYPE_KEYWORDS = [
 
 _NUMBER_RE = re.compile(r"-?[\d,]+(?:\.\d+)?")
 _THOUSANDS_RE = re.compile(r"\d{1,3}(?:,\d{3})+")
+# "1.299" is 1299 on a German page and 1.299 on an English one.
+_DOTTED_THOUSANDS_RE = re.compile(r"-?\d{1,3}(?:\.\d{3})+")
 _BOOL_STRINGS = {"true": True, "yes": True, "false": False, "no": False}
 
 
@@ -124,10 +127,16 @@ def _as_number(value: Any) -> float | None:
 
 
 def _coerce_int(value: Any) -> tuple[Any, bool]:
-    number = _as_number(value)
-    if number is None or not number.is_integer():
+    """A whole number; one with decimals is kept as it is (see :func:`fields_with_decimals`).
+
+    Refusing 51.77 would only make the model cut it to 51 on the next try.
+    """
+    if isinstance(value, str) and _DOTTED_THOUSANDS_RE.fullmatch(value.strip()):
         return value, False
-    return int(number), True
+    number = _as_number(value)
+    if number is None or not math.isfinite(number):
+        return value, False
+    return (int(number) if number.is_integer() else number), True
 
 
 def _coerce_float(value: Any) -> tuple[Any, bool]:
@@ -172,6 +181,15 @@ def _coerce(value: Any, expected: str) -> tuple[Any, bool]:
 
 
 _TYPE_LABELS = {"list": "a list", "bool": "true/false", "float": "a number", "int": "a whole number", "string": "text"}
+
+
+def fields_with_decimals(data: Any, fields: dict[str, str]) -> list[str]:
+    """The whole-number *fields* that hold a number with decimals in some record of *data*."""
+    records = [r for r in (data if isinstance(data, list) else [data]) if isinstance(r, dict)]
+    return [
+        name for name, expected in fields.items()
+        if expected == "int" and any(isinstance(r.get(name), float) and not r[name].is_integer() for r in records)
+    ]
 
 
 def _is_blank(value: Any) -> bool:

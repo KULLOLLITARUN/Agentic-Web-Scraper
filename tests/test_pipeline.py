@@ -892,6 +892,32 @@ def test_later_pages_are_read_without_the_model_once_selectors_are_learned(monke
     assert result["warnings"] == []
 
 
+def decimals_site():
+    page = {n: jobs_page(names, nxt) for n, names, nxt in ((1, A, "/2"), (2, B, "3"), (3, C, None))}
+    return {f"https://site.test/{n}": re.sub(r'class="n">(\d)<', r'class="n">\1.75<', html) for n, html in page.items()}
+
+
+def with_decimals(names):
+    return [{"name": r["name"], "n": r["n"] + 0.75} for r in records(names)]
+
+
+def test_decimals_in_a_whole_number_field_are_kept_with_one_note(monkeypatch):
+    replies = [json.dumps(with_decimals(x)) for x in (A, B, C)]
+    result, events, _ = run_learning(monkeypatch, decimals_site(), replies, learn=False)
+
+    assert result["data"] == with_decimals(A) + with_decimals(B) + with_decimals(C)
+    assert result["warnings"] == ['"n" has decimals on the page, so the exact numbers were kept instead of whole ones.']
+    assert not [e for e in events if e["type"] == "retry"]  # asking again makes the model cut them
+
+
+def test_the_note_about_decimals_does_not_stop_learning(monkeypatch):
+    result, _, _ = run_learning(monkeypatch, decimals_site(), [json.dumps(with_decimals(A))])
+
+    assert result["selector_pages"] == [2, 3]
+    assert result["data"] == with_decimals(A) + with_decimals(B) + with_decimals(C)
+    assert len(result["warnings"]) == 1
+
+
 def test_selectors_are_not_learned_unless_asked_for(monkeypatch):
     replies = [json.dumps(records(x)) for x in (A, B, C)]
     result, events, _ = run_learning(monkeypatch, JOBS, replies, learn=False)

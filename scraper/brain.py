@@ -32,7 +32,7 @@ SYSTEM_PROMPT = (
 
 # Bump when the prompt text or how a reply is requested changes, so cached
 # results from the old wording aren't reused (scraper.cache includes it in its key).
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 
 # Multi-model pool with auto-failover.
 # openai/gpt-oss-120b has much higher token throughput than qwen's 1000 OTPM ceiling.
@@ -81,10 +81,11 @@ SCHEMA_MODEL_PREFIXES = ("openai/gpt-oss",)
 
 # JSON type for each field type validator.parse_schema_fields can return.
 # Every field also allows null: the prompt tells the model to use null when
-# the page has no value.
+# the page has no value. A whole number is asked for as "number": held to
+# "integer", the model can only cut 51.77 down to 51, and nobody would know.
 _JSON_TYPES = {
     "string": "string",
-    "int": "integer",
+    "int": "number",
     "float": "number",
     "bool": "boolean",
     "list": "array",
@@ -254,6 +255,8 @@ class Brain:
             "Items that look alike (same title or company) are separate entries: include each one. "
             "Give every item every field, using null when the page has no value, "
             "and use JSON numbers/booleans (not strings) for numeric/boolean fields. "
+            "If the page shows decimals for a whole-number field, keep them (51.77 stays 51.77) "
+            "unless the request says to round. "
             "Return compact JSON on a single line with no indentation, "
             "and make sure every open object and array is closed."
         )

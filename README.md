@@ -39,7 +39,7 @@ Written as one word with a capital M: **Markpull** (said "mark-pull"). In page t
 
 Type a sentence: **From** `books.toscrape.com` **get** `every book with its title, price, star rating and stock`, and press Run.
 
-- **Plain words or exact fields.** Describe what you want, or define typed fields (`price (number)`, `in_stock (yes/no)`, `tags (list)`). Typed values are checked, and wrong ones are asked for again.
+- **Plain words or exact fields.** Describe what you want, or define typed fields (`price (number)`, `in_stock (yes/no)`, `tags (list)`). Typed values are checked, and wrong ones are asked for again. If you ask for a whole number and the page says 51.77, you get 51.77 and a note, never a silent 51.
 - **See where each record came from.** A screenshot of the page with every record marked and numbered. Hover or click a record to jump to it on the page; records that couldn't be placed say so.
 - **Open the real item.** Each record gets a ↗ link to its own page (the product, story or listing), taken from the page itself, not guessed by the model.
 - **Pages that move.** JavaScript-heavy sites are rendered in Chromium; the page is scrolled for lazy content, cookie banners are dismissed, and *Load more* / *Show more* buttons are pressed (up to 3 times by default).
