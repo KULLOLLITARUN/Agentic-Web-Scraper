@@ -99,3 +99,14 @@ test('a browser changed after a block is shown, and a new run starts without it'
   assert.match(reducer(once, event('browser_switched', { page: 1, browser: 'camoufox', again: true })).ticker, /once more/);
   assert.equal(reducer(once, start).browser, null);
 });
+
+test('a page read without the browser is marked, until it goes back to the browser', () => {
+  const first = event('step', { step: 'fetch', page: 1, url: 'https://x.test/1' });
+  const plain = event('step', { step: 'fetch', page: 2, url: 'https://x.test/2', fast: true });
+  const fast = run(start, first, event('fast_pages_on', {}), plain);
+  assert.deepEqual(fast.pages.map((p) => p.viaFast), [false, true]);
+  const failed = reducer(fast, event('fast_page_failed', { page: 2, reason: 'the connection failed', off: false }));
+  assert.match(failed.ticker, /Page 2 goes back to the browser: the connection failed/);
+  const again = reducer(failed, event('step', { step: 'fetch', page: 2, url: 'https://x.test/2' }));
+  assert.deepEqual(again.pages.map((p) => p.viaFast), [false, false]);
+});

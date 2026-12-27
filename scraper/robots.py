@@ -65,6 +65,13 @@ class RobotsChecker:
             )
         return None
 
+    def crawl_delay(self, url: str) -> float | None:
+        """Seconds the site asks bots to wait between pages, if it says (after :meth:`check`)."""
+        parts = urlsplit(url)
+        rules = self._rules.get(f"{parts.scheme}://{parts.netloc}")
+        delay = rules.crawl_delay(self.user_agent) if rules is not None else None
+        return float(delay) if delay else None
+
     async def _load(self, origin: str) -> RobotFileParser | None:
         try:
             async with httpx.AsyncClient(

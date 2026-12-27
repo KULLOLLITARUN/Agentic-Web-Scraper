@@ -187,12 +187,13 @@ Optional fields:
 | `browser` | `chromium` | `camoufox` uses a stealth Firefox for sites that block Chromium (optional install, see below) |
 | `respect_robots` | `true` | read the site's `robots.txt` and stop if it disallows the page; `false` skips the check (only with the site's permission) |
 | `allow_bad_certs` | `false` | `true` reads a site even when its security certificate is expired or can't be trusted, and adds a warning; otherwise Markpull stops there |
+| `fast_pages` | `false` | `true` reads pages after the first without the browser when the site sends the same content that way; those pages have no screenshot or highlights (see below) |
 | `read_mode` | `model` | who reads the pages: `model` reads every one; `hybrid` lets the model read the first, learns CSS selectors from its answer and reads later pages with them; `selectors` uses only saved selectors, with no model call (experimental, see below) |
 | `learn_selectors` | `false` | the older name for `read_mode: "hybrid"` |
 | `use_cache` | `true` | reuse the answer when the same page text and fields were read before (kept 7 days in `.cache/`) |
 | `api_key` | from `.env` | use another key for this request |
 
-**Streaming.** `POST /scrape/stream` takes the same body and returns one JSON event per line as the run goes: `step`, `retry`, `part_done`, `loaded_more`, `browser_switched`, `page_done` (with that page's records), `warning`, `screenshot`, `highlights`, then `result` or `error`. The app is built on this. Closing the connection stops the run.
+**Streaming.** `POST /scrape/stream` takes the same body and returns one JSON event per line as the run goes: `step`, `retry`, `part_done`, `loaded_more`, `browser_switched`, `fast_pages_on`, `fast_page_failed`, `page_done` (with that page's records), `warning`, `screenshot`, `highlights`, then `result` or `error`. The app is built on this. Closing the connection stops the run.
 
 **CLI.**
 
@@ -244,6 +245,30 @@ Measured on four pages (8 runs each way on the first, 2 on the others; exact mat
 | Quotes to Scrape, hockey table, Hacker News | same result | same result |
 
 Markdown sent about the same amount of text to the model on most pages, and 26% more on a table page (the `|` separators). It's off by default because it has been measured on only four pages; turn it on when the plain-text result drops or misreads values that sit next to each other. A table that is longer than one request (about 12,000 characters) is read in parts, and the later parts don't repeat the header row.
+
+---
+
+## Fast later pages (optional)
+
+With `fast_pages: true` (CLI: `--fast-pages`; in the app: *Fast later pages*, under advanced), pages after the first are fetched without a browser when the site allows it. It needs the `curl_cffi` package, which `requirements.txt` includes.
+
+- **Page 1 decides.** It's read in the browser as always, then fetched once more without it. Later pages skip the browser only if that copy has the same text (at least 90% of the lines), the same values for every field you asked for, and the same "next" link. If not, a note says why and the run goes on in the browser.
+- **Each page is checked.** One that fails, shows a bot check, has much less text than page 1, repeats an earlier page or doesn't fit the learned selectors is read in the browser instead. After two of those, or one refusal by the site, the rest of the run stays in the browser.
+- **Polite and safe.** `robots.txt` is checked for every page, requests are at least a second apart (longer if the site's `Crawl-delay` asks for it; over 10 seconds, the browser is used), private addresses are refused at every redirect, and bad certificates are never accepted.
+- **What you lose.** Those pages have no picture, so their records have no marks and no *open ↗* links. That's why it's off by default.
+
+It helps most together with learned selectors. When the model reads every page, the model's rate limit is usually the slow part. Measured once per site on runs of 4 pages, with known answers in place of the model, so the times leave the model out:
+
+| Site | In the browser | Fast later pages |
+|---|---|---|
+| Books to Scrape | 40 s | 17 s |
+| ScrapingCourse shop | 46 s | 16 s |
+| Web Scraper test shop | 36 s | 13 s |
+| WordPress.org plugins | 51 s | 25 s |
+| Scrape This Site hockey table | 44 s | 25 s |
+| Goodreads list | 98 s | 47 s |
+
+The records were the same both ways on all six. Quotes to Scrape's JavaScript version and Stack Overflow can't be read without a browser; both were noticed on page 1 and read in the browser.
 
 ---
 

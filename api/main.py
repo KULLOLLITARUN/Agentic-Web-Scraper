@@ -157,6 +157,7 @@ def apply_public_rules(request: ScrapeRequest, http: Request | None = None) -> N
     request.headless = True  # a visible browser window would open on the server
     request.respect_robots = True  # a visitor can't switch off a site's own rules
     request.allow_bad_certs = False
+    request.fast_pages = False
 
     if limits.scheduler().is_full():  # before the visitor's allowance is spent on a refused request
         raise _busy()
@@ -372,6 +373,7 @@ def _build_pipeline(request: ScrapeRequest) -> ScraperPipeline:
         use_cache=request.use_cache,
         respect_robots=request.respect_robots,
         allow_bad_certs=request.allow_bad_certs,
+        fast_pages=request.fast_pages,
         page_format=request.page_format,
         read_mode=request.read_mode or ("hybrid" if request.learn_selectors else "model"),
     )
@@ -402,6 +404,7 @@ async def _run_scrape(pipeline: ScraperPipeline, request: ScrapeRequest, start: 
         warnings=result["warnings"],
         selector_pages=result.get("selector_pages", []),
         selector_notice=result.get("selector_notice"),
+        fast_pages=result.get("fast_pages", []),
     )
 
 

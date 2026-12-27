@@ -97,6 +97,10 @@ class ScrapeRequest(BaseModel):
         default=False,
         description="Read a site even when its security certificate is expired, for another site or not from a trusted issuer. The result then carries a warning. Off: such a site is not read.",
     )
+    fast_pages: bool = Field(
+        default=False,
+        description="Read pages after the first without the browser (about ten times faster) when the site sends the same content that way; pages that need the browser still use it. Pages read this way have no screenshot or highlights. Needs the curl_cffi package.",
+    )
     read_mode: Literal["model", "hybrid", "selectors"] | None = Field(
         default=None,
         description="Who reads each page. 'model': the model reads every page. 'hybrid': the model reads the first page, learns CSS selectors from its answer and reads later pages with them (falling back to the model when a page doesn't fit). 'selectors': only selectors saved by an earlier hybrid run read the pages, with no model call; stops when none are saved or they don't fit. Defaults to 'hybrid' when learn_selectors is true, otherwise 'model'.",
@@ -128,6 +132,10 @@ class ScrapeResponse(BaseModel):
     selector_pages: list[int] = Field(
         default_factory=list,
         description="Pages read with learned selectors instead of the model (hybrid and selectors modes).",
+    )
+    fast_pages: list[int] = Field(
+        default_factory=list,
+        description="Pages read without the browser (when fast_pages was asked for).",
     )
 
 

@@ -33,6 +33,7 @@ const toBody = (params, maxPages) => ({
   headless: params.headless,
   browser: params.browser,
   allow_bad_certs: Boolean(params.allowBadCerts),
+  fast_pages: Boolean(params.fastPages),
   read_mode: params.expectList ? params.readMode : 'model',
   model: params.model || null,
   api_key: params.apiKey || null,

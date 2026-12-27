@@ -10,7 +10,7 @@ export const initial = {
   startedAt: null, // performance.now() when the run started
   request: null, // { url, schema, maxPages, browser }
   browser: null, // the browser the backend changed to when a site blocked the first one
-  pages: [], // { n, url, status, records, html, text, viaSelectors }
+  pages: [], // { n, url, status, records, html, text, viaSelectors, viaFast }
   current: {}, // { page, part, parts, attempt }
   total: 0, // records found so far
   records: [], // the records of the pages finished so far
@@ -43,7 +43,7 @@ const pathOf = (url) => {
 const onStep = {
   fetch(state, e) {
     const n = e.page || 1;
-    const page = { n, url: e.url || state.request.url, status: 'running', records: 0, html: 0, text: 0, partText: {} };
+    const page = { n, url: e.url || state.request.url, status: 'running', records: 0, html: 0, text: 0, partText: {}, viaFast: Boolean(e.fast) };
     return {
       // A page that repeated an earlier one is fetched again under the same number.
       pages: [...finishPages(state.pages).filter((p) => p.n !== n), page],
@@ -88,6 +88,8 @@ const onEvent = {
     browser: e.browser,
     ticker: e.again ? 'Still blocked: trying the stealth browser once more' : 'The site blocked the normal browser: trying the stealth one (Camoufox)',
   }),
+  fast_pages_on: () => ({ ticker: 'Page 1 looks the same without the browser, so later pages are read without it' }),
+  fast_page_failed: (_, e) => ({ ticker: `Page ${e.page} goes back to the browser: ${e.reason}` }),
   retry: (state, e) => ({ retries: state.retries + 1, ticker: `Attempt ${e.attempt} didn't match your fields: ${e.error}` }),
   part_done(state, e) {
     const page = state.current.page || 1;

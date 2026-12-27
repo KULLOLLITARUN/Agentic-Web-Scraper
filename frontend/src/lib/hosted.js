@@ -24,6 +24,7 @@ export function limitOptions(o) {
     browser: 'chromium',
     readMode: 'model',
     allowBadCerts: false,
+    fastPages: false,
   };
 }
 

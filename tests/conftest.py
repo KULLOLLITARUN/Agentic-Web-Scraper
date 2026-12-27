@@ -12,6 +12,9 @@ class AllowAll:
     async def check(self, url):
         return None
 
+    def crawl_delay(self, url):
+        return None
+
 
 @pytest.fixture(autouse=True)
 def isolated_robots_and_cache(monkeypatch, tmp_path):

@@ -42,7 +42,8 @@ function Page({ state, focus, flash, onFocus, onPick }) {
 
   const shown = picked ?? (running ? live : taken[0] ?? live);
   const shot = shots[shown];
-  const address = pages.find((p) => p.n === shown)?.url || request.url;
+  const page = pages.find((p) => p.n === shown);
+  const address = page?.url || request.url;
   const reading = running && shown === live && READING_STEPS.includes(step);
 
   useEffect(() => {
@@ -81,6 +82,8 @@ function Page({ state, focus, flash, onFocus, onPick }) {
             ))}
             {reading && <Scan viewport={viewport} />}
           </div>
+        ) : page?.viaFast ? (
+          <div className="h-full grid place-items-center p-8 text-center text-sm text-muted">Page {shown} is read without the browser, so there is no picture of it.</div>
         ) : running ? (
           <Opening url={address} />
         ) : (
