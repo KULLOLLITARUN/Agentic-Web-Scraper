@@ -295,3 +295,23 @@ def test_the_response_says_why_selectors_were_not_saved(client):
         FakePipeline.result = {k: v for k, v in FakePipeline.result.items() if k != "selector_notice"}
     assert body["selector_notice"] == "a yes/no field can't be read with a selector"
     assert client.post("/scrape", json={"url": "https://example.com", "instruction": "x"}).json()["selector_notice"] is None
+
+
+def test_a_run_can_go_on_from_a_later_page(client):
+    body = {"url": "https://example.com/3", "instruction": "x", "max_pages": 5}
+    earlier = {"page": 3, "items": 20, "visited": ["https://example.com/1"], "seen_pages": ["abc"]}
+    FakePipeline.result = {**FakePipeline.result, "stopped_at": {"page": 4, "url": "https://example.com/4"}}
+
+    r = client.post("/scrape", json={**body, "continue_from": earlier})
+    assert r.json()["stopped_at"] == {"page": 4, "url": "https://example.com/4"}
+    sent = FakePipeline.last_run_kwargs
+    assert (sent["start_page"], sent["start_items"], sent["visited"], sent["seen_pages"]) == (3, 20, ["https://example.com/1"], ["abc"])
+
+    client.post("/scrape", json=body)
+    assert "start_page" not in FakePipeline.last_run_kwargs
+
+
+@pytest.mark.parametrize("change", [{"max_pages": 2}, {"expect_list": False}, {"continue_from": {"page": 1}}])
+def test_a_run_can_not_go_on_past_its_limit_or_without_a_list(client, change):
+    body = {"url": "https://example.com/3", "instruction": "x", "max_pages": 5, "continue_from": {"page": 3}}
+    assert client.post("/scrape", json={**body, **change}).status_code == 422

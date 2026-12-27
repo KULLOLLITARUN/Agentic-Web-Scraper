@@ -1254,3 +1254,86 @@ def test_other_errors_do_not_open_another_browser(browsers, monkeypatch):
         browsers([])
     assert not isinstance(e.value, pipeline_module.BlockedError)
     assert browsers.log == ["open chromium", "close chromium"]
+
+
+# ── going on with a run that stopped early ───────────────────────────────────
+
+LONG = {
+    "https://site.test/1": page_html("one", "/2"),
+    "https://site.test/2": page_html("two", "/3"),
+    "https://site.test/3": page_html("three", "/4"),
+    "https://site.test/4": page_html("four"),
+}
+
+
+def go_on(monkeypatch, pages, replies, url, **options):
+    PagedNavigator.pages = pages
+    monkeypatch.setattr(pipeline_module, "Navigator", PagedNavigator)
+    p = ScraperPipeline(api_key="test-key")
+    p._brain = FakeBrain(replies)
+    events = []
+    return asyncio.run(p.run(url, "name (string)", on_event=events.append, **{"max_pages": 4, **options})), events
+
+
+def test_a_stopped_run_goes_on_with_its_page_and_record_numbers(monkeypatch):
+    result, events = go_on(monkeypatch, LONG, ['[{"name": "three"}]', '[{"name": "four"}]'], "https://site.test/3",
+                           start_page=3, start_items=2)
+
+    assert result["data"] == [{"name": "three"}, {"name": "four"}] and result["pages_scraped"] == 2
+    done = [e for e in events if e["type"] == "page_done"]
+    assert [(e["page"], e["total_items"]) for e in done] == [(3, 3), (4, 4)]
+    assert done[0]["next_url"] == "https://site.test/4" and "next_url" not in done[1]
+
+
+def test_the_page_limit_still_counts_from_page_1(monkeypatch):
+    result, _ = go_on(monkeypatch, LONG, ['[{"name": "three"}]'], "https://site.test/3", start_page=3, max_pages=3)
+    assert result["pages_scraped"] == 1
+
+    with pytest.raises(ValueError, match="past the limit of 2 pages"):
+        go_on(monkeypatch, LONG, [], "https://site.test/3", start_page=3, max_pages=2)
+
+
+def test_a_copy_of_a_page_read_before_the_stop_is_skipped(monkeypatch):
+    _, events = go_on(monkeypatch, LONG, ['[{"name": "one"}]', '[{"name": "two"}]'], "https://site.test/1", max_pages=2)
+    seen = [e["fingerprint"] for e in events if e["type"] == "page_done"]
+    copies = {**LONG, "https://site.test/3": LONG["https://site.test/1"].replace("/2", "/4")}  # page 1 again
+
+    result, events = go_on(monkeypatch, copies, ['[{"name": "four"}]'], "https://site.test/3",
+                           start_page=3, seen_pages=seen)
+    assert result["data"] == [{"name": "four"}] and result["pages_scraped"] == 1
+    assert [e["url"] for e in events if e["type"] == "page_skipped"] == ["https://site.test/3"]
+
+
+def test_it_is_not_led_back_to_an_address_from_before_the_stop(monkeypatch):
+    loop = {**LONG, "https://site.test/3": page_html("three", "/1")}
+    result, _ = go_on(monkeypatch, loop, ['[{"name": "three"}]'], "https://site.test/3",
+                      start_page=3, visited=["https://site.test/1", "https://site.test/2"])
+    assert result["pages_scraped"] == 1
+
+
+def test_a_failed_later_page_says_where_to_go_on(monkeypatch):
+    broken = {**LONG, "https://site.test/2": page_html("two", "/boom")}
+    result, _ = go_on(monkeypatch, broken, ['[{"name": "one"}]', '[{"name": "two"}]'], "https://site.test/1")
+    assert result["stopped_at"] == {"page": 3, "url": "https://site.test/boom"}
+
+    result, _ = go_on(monkeypatch, LONG, [f'[{{"name": "{n}"}}]' for n in ("one", "two", "three", "four")], "https://site.test/1")
+    assert result["stopped_at"] is None
+
+
+def test_a_run_stopped_by_robots_txt_is_not_offered_to_go_on(monkeypatch):
+    class Robots:
+        def __init__(self, **_):
+            pass
+
+        async def check(self, url):
+            if url.endswith("/2"):
+                raise pipeline_module.RobotsDisallowed("robots.txt asks bots not to read /2. Markpull stopped.")
+
+    monkeypatch.setattr(pipeline_module, "RobotsChecker", Robots)
+    result, _ = go_on(monkeypatch, LONG, ['[{"name": "one"}]'], "https://site.test/1")
+    assert result["pages_scraped"] == 1 and result["stopped_at"] is None
+
+
+def test_when_the_first_new_page_fails_the_run_fails(monkeypatch):
+    with pytest.raises(RuntimeError, match="ERR_CONNECTION_RESET"):
+        go_on(monkeypatch, LONG, [], "https://site.test/boom", start_page=3)

@@ -201,7 +201,7 @@ class FastPages:
         if is_human_check_page(html, text):
             raise FastPageError("the site showed a bot check", refused=True)
         if len(text) < self._first_length * SHORT_SHARE:
-            raise FastPageError("it has much less text than page 1")
+            raise FastPageError("it has much less text than the first page")
         fingerprint = await asyncio.to_thread(page_fingerprint, html)
         if same_share(before, text) >= SAME_SHARE or fingerprint in seen_pages or fingerprint == self._first_print:
             raise FastPageError("it looks the same as an earlier page")

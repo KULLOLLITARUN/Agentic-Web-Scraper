@@ -33,9 +33,10 @@ export function useRuns() {
       setCount(count + 1);
       saveJson(COUNT, count + 1);
     },
+    /** Keep a finished run; one that was continued takes the place of its first part. */
     addRun(entry) {
       setHistory((prev) => {
-        const next = [entry, ...prev].slice(0, MAX_HISTORY);
+        const next = [entry, ...prev.filter((r) => r.id !== entry.id)].slice(0, MAX_HISTORY);
         saveJson(HISTORY, next);
         return next;
       });
