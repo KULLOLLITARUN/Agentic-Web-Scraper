@@ -53,7 +53,7 @@ function Sort({ cols, sort, onSort, numeric }) {
 }
 
 /** A finished run: the count, the exports, and every record as cards, a table or JSON. */
-export default function Results({ state, onRerun, onOpenSettings, focus, onFocus, onPick }) {
+export default function Results({ state, onRerun, onContinue, onOpenSettings, focus, onFocus, onPick }) {
   const { result, marks, request } = state;
   const { rows, cols, titleCol, formats } = useMemo(() => {
     const all = toRows(result.data);
@@ -83,7 +83,7 @@ export default function Results({ state, onRerun, onOpenSettings, focus, onFocus
         {rows.length > 0 && <div className="hidden md:flex gap-1.5"><ExportButtons data={data} /></div>}
       </div>
       <Stats state={state} hint={hint} />
-      <Notes result={result} onRerun={onRerun} onOpenSettings={onOpenSettings} />
+      <Notes result={result} onRerun={onRerun} onContinue={onContinue} onOpenSettings={onOpenSettings} />
 
       <div className="shrink-0 flex flex-wrap items-center gap-2 mb-2.5">
         <Segmented label="Show the records as" options={LAYOUTS} value={layout} onChange={setLayout} />

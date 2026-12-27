@@ -16,7 +16,7 @@ function Note({ title, where, details = [], children }) {
 }
 
 /** What went less than perfectly, one note per kind of problem. */
-export default function Notes({ result, onRerun, onOpenSettings }) {
+export default function Notes({ result, onRerun, onContinue, onOpenSettings }) {
   const notes = groupNotes(result.warnings);
   if (!notes.length && !result.selectorNotice) return null;
   return (
@@ -25,6 +25,7 @@ export default function Notes({ result, onRerun, onOpenSettings }) {
         <Note key={n.id} title={n.title} where={n.where} details={n.details}>
           {n.summary}{' '}
           {n.action === 'rerun' && <button type="button" onClick={onRerun} className="link">Run again</button>}
+          {n.action === 'continue' && result.resume && <button type="button" onClick={onContinue} className="link">Continue from page {result.resume.page}</button>}
           {n.action === 'settings' && <button type="button" onClick={onOpenSettings} className="link">Raise the limit</button>}
         </Note>
       ))}

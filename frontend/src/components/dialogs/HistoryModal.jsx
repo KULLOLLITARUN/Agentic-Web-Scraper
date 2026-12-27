@@ -41,6 +41,7 @@ function Runs({ history, onSelect }) {
                 <span className="flex items-center gap-1"><Rows3 size={12} /> {run.itemsCount || 0} records</span>
                 <span className="flex items-center gap-1"><Clock size={12} /> {run.elapsed}s</span>
                 <span className="truncate">{run.timestamp}</span>
+                {run.resume && <span className="text-pencil whitespace-nowrap">stopped after page {run.resume.page - 1}</span>}
               </span>
             </span>
             <ChevronRight size={16} className="text-faint group-hover:text-fg group-hover:translate-x-0.5 transition" />

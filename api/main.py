@@ -393,6 +393,12 @@ async def _run_scrape(pipeline: ScraperPipeline, request: ScrapeRequest, start: 
         on_event=on_event,
         max_pages=request.max_pages,
         screenshots=request.screenshots and on_event is not None,
+        **({
+            "start_page": request.continue_from.page,
+            "start_items": request.continue_from.items,
+            "visited": request.continue_from.visited,
+            "seen_pages": request.continue_from.seen_pages,
+        } if request.continue_from else {}),
     )
     return ScrapeResponse(
         success=True,
@@ -405,6 +411,7 @@ async def _run_scrape(pipeline: ScraperPipeline, request: ScrapeRequest, start: 
         selector_pages=result.get("selector_pages", []),
         selector_notice=result.get("selector_notice"),
         fast_pages=result.get("fast_pages", []),
+        stopped_at=result.get("stopped_at"),
     )
 
 

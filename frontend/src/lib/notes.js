@@ -8,12 +8,13 @@ const KINDS = [
   { id: 'mismatch', test: /didn't match your fields/, title: "Some values don't match your fields", hint: 'Check the field types.' },
   { id: 'cutoff', test: /cut off at|Only the first/, title: 'Page text cut off', hint: 'Items further down may be missing.', action: 'settings' },
   { id: 'short', test: /Only \d+ records here/, title: 'Fewer records than earlier pages', hint: 'It was read twice; the page may be shorter, or some were missed.', action: 'rerun' },
-  { id: 'stopped', test: /Stopped after page/, title: 'Stopped early', hint: 'Something went wrong after that; the records from the finished pages are kept.' },
+  { id: 'stopped', test: /Stopped after page/, title: 'Stopped early', hint: 'Something went wrong after that; the records from the finished pages are kept.', action: 'continue' },
   { id: 'certificate', test: /^The security certificate of/, title: "This site couldn't prove who it is" },
   { id: 'browser', test: /blocked the normal browser/, title: 'Stealth browser used' },
   { id: 'fast', test: /not the faster way/, title: 'Fast later pages not used' },
   { id: 'blank', test: /^(Page \d+: )?Left blank by the saved selectors/, title: 'Fields left blank', hint: 'They were empty on the page the selectors were learned from. Read with the AI model to fill them.' },
-  { id: 'cancelled', test: /You stopped the run/, title: 'Stopped early' },
+  { id: 'cancelled', test: /You stopped the run/, title: 'Stopped early', action: 'continue' },
+  { id: 'moved', test: /records were on the earlier pages too/, title: 'The list may have changed' },
 ];
 const OTHER = { id: 'other', title: 'Note' };
 

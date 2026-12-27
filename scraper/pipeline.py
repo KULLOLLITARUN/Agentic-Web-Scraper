@@ -8,7 +8,7 @@ with an agentic self-healing retry loop, optionally across several pages.
 import asyncio
 import base64
 import logging
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from scraper.navigator import BlockedError, Navigator, camoufox_installed
 from scraper.distiller import Distiller, wanted_attributes
@@ -19,7 +19,8 @@ from scraper.chunking import CHUNK_CHARS, OVERLAP_CHARS, merge_items, rest_after
 from scraper.fastpages import FAST_MISSING, FastPageError, FastPages, curl_cffi_installed
 from scraper.locate import locate_records
 from scraper.pagination import find_next_page, page_fingerprint
-from scraper.robots import RobotsChecker
+from scraper.robots import RobotsChecker, RobotsDisallowed
+from scraper.safety import UnsafeURLError
 from scraper.validator import (
     EmptyResultError, SchemaMismatchError, Validator, ValidationError, fully_typed_fields, parse_schema_fields,
 )
@@ -205,6 +206,7 @@ class ScraperPipeline:
         self._layout: dict | None = None
         #: Fingerprints of the pages read so far in this run (see page_fingerprint).
         self._seen_pages: set[str] = set()
+        self._fingerprint = ""
 
     def _emit(self, event_type: str, **fields: Any) -> None:
         """Report progress to the ``on_event`` callback, if one was given."""
@@ -231,6 +233,10 @@ class ScraperPipeline:
         on_event: Callable[[dict[str, Any]], None] | None = None,
         max_pages: int = 1,
         screenshots: bool = False,
+        start_page: int = 1,
+        start_items: int = 0,
+        visited: Iterable[str] = (),
+        seen_pages: Iterable[str] = (),
     ) -> dict[str, Any]:
         """Fetch *url*, extract data matching *schema_description*, and return it.
 
@@ -261,6 +267,12 @@ class ScraperPipeline:
                 incomplete data.
             max_pages: How many pages to read by following "next" links.
                 Stops early when there is no next link.
+            start_page: Go on with a run that stopped early: *url* is then this
+                page of the list, and *max_pages* still counts from page 1.
+            start_items: How many records the earlier pages gave.
+            visited: Addresses the earlier part opened, so it isn't led back to them.
+            seen_pages: The ``fingerprint`` of each earlier page (from its
+                ``page_done`` event), so a copy of one is skipped.
 
         Returns:
             A ``dict`` with the following keys:
@@ -269,10 +281,12 @@ class ScraperPipeline:
             * ``items_count`` (*int*) — number of extracted items (1 for
               non-list results).
             * ``data`` (*Any*) — the validated, parsed data.
-            * ``pages_scraped`` (*int*) — how many pages were read.
+            * ``pages_scraped`` (*int*) — how many pages this run read.
             * ``warnings`` (*list[str]*) — reasons the data may be incomplete
               (page text cut off, model output cut off, a later page failed).
             * ``fast_pages`` (*list[int]*) — pages read without the browser.
+            * ``stopped_at`` (*dict | None*) — ``{"page", "url"}`` of the later page
+              that failed, when it is worth going on from there.
 
         Raises:
             RuntimeError: If the first page can't be extracted after all
@@ -291,17 +305,20 @@ class ScraperPipeline:
                 raise RuntimeError("Saved selectors are not available (the selector store could not be opened).")
         max_pages = max_pages if expect_list else 1
         multi = max_pages > 1
+        if start_page > max_pages:
+            raise ValueError(f"Page {start_page} is past the limit of {max_pages} pages.")
 
         items: list[Any] = []
         single: Any = None
         warnings: list[str] = []
-        visited: set[str] = set()
+        visited = set(visited)
         page_url: str | None = url
-        pages_scraped = 0
+        pages_scraped = start_page - 1
+        stopped_at: dict[str, Any] | None = None
         page_counts: list[int] = []
         untrusted: set[str] = set()  # certificate problems already reported
         repeats = 0  # "next" pages in a row that showed what an earlier page showed
-        self._seen_pages = set()
+        self._seen_pages = set(seen_pages)
         self._human_check_text = False
         told_switched = False
 
@@ -338,9 +355,11 @@ class ScraperPipeline:
                     )
                     continue
                 except Exception as e:
-                    if page == 1:
+                    if page == start_page:
                         raise
                     self._warn(warnings, f"Stopped after page {page - 1}: page {page} ({page_url}) failed: {e}")
+                    if not isinstance(e, (RobotsDisallowed, UnsafeURLError)):  # those would only stop it again
+                        stopped_at = {"page": page, "url": page_url}
                     break
 
                 repeats = 0
@@ -358,20 +377,23 @@ class ScraperPipeline:
                 for message in page_warnings:
                     self._warn(warnings, prefix + message)
                 if expect_list:
-                    self._emit_highlights(page, len(items), data)
+                    self._emit_highlights(page, start_items + len(items), data)
                     items.extend(data)
                     page_counts.append(len(data))
                 else:
                     single = data
-                self._emit(
-                    "page_done", page=page, items=len(data) if expect_list else 1,
-                    total_items=len(items) if expect_list else 1,
-                    **({"records": data} if expect_list else {}),
-                )
-
                 this_url = page_url
                 page_url = self._next_page(raw_html, page_url, visited) if page < max_pages else None
-                if self._fast_pages and page == 1 and page_url:
+                self._emit(
+                    "page_done", page=page, items=len(data) if expect_list else 1,
+                    total_items=start_items + len(items) if expect_list else 1,
+                    **({"records": data} if expect_list else {}),
+                    # What it takes to go on from here if the run stops.
+                    **({"fingerprint": self._fingerprint} if multi else {}),
+                    **({"next_url": page_url} if page_url else {}),
+                )
+
+                if self._fast_pages and page == start_page and page_url:
                     await self._try_fast_pages(opened, fast, this_url, raw_html, data, page_url, warnings)
 
         self._emit("step", step="done")
@@ -381,12 +403,13 @@ class ScraperPipeline:
             "url": url,
             "items_count": len(items) if expect_list else 1,
             "data": data,
-            "pages_scraped": pages_scraped,
+            "pages_scraped": pages_scraped - start_page + 1,
             "warnings": warnings,
             "selector_pages": list(self.selector_pages),
             "read_mode": self._mode,
             "selector_notice": self.selector_notice,
             "fast_pages": list(self.fast_read),
+            "stopped_at": stopped_at,
         }
 
     async def _distill(self, raw_html: str, url: str, schema_description: str) -> str:
@@ -400,7 +423,7 @@ class ScraperPipeline:
         self, opened: _RunBrowser, fast: FastPages, url: str, raw_html: str, data: list[Any], next_url: str,
         warnings: list[str],
     ) -> None:
-        """After page 1: find out whether the later pages can be read without the browser."""
+        """After the first page: find out whether the later pages can be read without the browser."""
         try:
             if not curl_cffi_installed():
                 raise FastPageError(FAST_MISSING)
@@ -415,7 +438,7 @@ class ScraperPipeline:
         except FastPageError as e:
             self._warn(warnings, f"Later pages were read in the browser as usual, not the faster way: {e}.")
             return
-        logger.info("Page 1 is the same without the browser; reading later pages without it.")
+        logger.info("The page is the same without the browser; reading later pages without it.")
         self._emit("fast_pages_on")
 
     def _emit_highlights(self, page: int, first: int, records: list[Any]) -> None:
@@ -522,6 +545,7 @@ class ScraperPipeline:
         if fingerprint in self._seen_pages:
             raise _RepeatedPage(raw_html)
         self._seen_pages.add(fingerprint)
+        self._fingerprint = fingerprint
 
         # ── Learned selectors: read the page without the model when they fit ──
         read = await self._read_with_selectors(raw_html, url, page, schema_description, expect_list, usual, bool(fast))

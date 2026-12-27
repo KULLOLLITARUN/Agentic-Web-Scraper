@@ -45,6 +45,7 @@ Type a sentence: **From** `books.toscrape.com` **get** `every book with its titl
 - **Pages that move.** JavaScript-heavy sites are rendered in Chromium; the page is scrolled for lazy content, cookie banners are dismissed, and *Load more* / *Show more* buttons are pressed (up to 3 times by default).
 - **Facts the page hides.** Many sites describe their items for search engines (schema.org JSON-LD): exact dates, scores, postcodes. When an item on the page has such facts that you can't see there, they are put next to it for the model to use.
 - **Many pages.** Follow "next page" links for up to 10 pages and get one combined list.
+- **Go on after a stop.** When a run of several pages stops early (you stopped it, a page failed, the connection dropped), a *Continue* link reads the rest and adds it to what you have, also later from the run history. If the list changed in between, records can repeat or be missed; a note says so when the first new page repeats earlier ones.
 - **Long pages.** Long text is read in overlapping parts and merged. If the model stops before the end of a list (it can skip a run of look-alike items), the rest of the page is read again.
 - **Work with the results.** Filter and sort any field; export CSV, Excel (.xlsx) or JSON. Exports follow the filter and sort. In a CSV, text that a spreadsheet would run as a formula (it starts with `=`, `+`, `-` or `@`) gets a `'` in front, and the file starts with a UTF-8 marker (read it with `utf-8-sig` in Python); Excel and JSON files hold the exact text.
 - **Come back to it.** Run history (last 25 runs) and saved requests you can run again in one click, both kept in your browser.
@@ -190,10 +191,13 @@ Optional fields:
 | `fast_pages` | `false` | `true` reads pages after the first without the browser when the site sends the same content that way; those pages have no screenshot or highlights (see below) |
 | `read_mode` | `model` | who reads the pages: `model` reads every one; `hybrid` lets the model read the first, learns CSS selectors from its answer and reads later pages with them; `selectors` uses only saved selectors, with no model call (experimental, see below) |
 | `learn_selectors` | `false` | the older name for `read_mode: "hybrid"` |
+| `continue_from` | none | go on with a run that stopped early (see below) |
 | `use_cache` | `true` | reuse the answer when the same page text and fields were read before (kept 7 days in `.cache/`) |
 | `api_key` | from `.env` | use another key for this request |
 
 **Streaming.** `POST /scrape/stream` takes the same body and returns one JSON event per line as the run goes: `step`, `retry`, `part_done`, `loaded_more`, `browser_switched`, `fast_pages_on`, `fast_page_failed`, `page_done` (with that page's records), `warning`, `screenshot`, `highlights`, then `result` or `error`. The app is built on this. Closing the connection stops the run.
+
+**Going on after a stop.** Send the same body with `url` set to the page to read next and `continue_from: {"page": 8, "items": 70, "visited": [...], "seen_pages": [...]}`: the page's number, how many records you have, the addresses already opened, and the `fingerprint` of each finished page (from its `page_done` event). `max_pages` still counts from page 1, and the answer holds only the new records. The next address is `next_url` in the last `page_done` event, or `stopped_at` in the result when a later page failed.
 
 **CLI.**
 

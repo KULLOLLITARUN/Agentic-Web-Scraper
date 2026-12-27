@@ -64,7 +64,7 @@ class Brain:
 def scrape(monkeypatch):
     """Runs the site with a fake browser and fake plain requests; returns (result, events, browser's pages, plain ones)."""
 
-    def go(plain, browser_pages=SITE, replies=(A, B, C), fast=True, installed=True, browser="chromium", mode="model", presses=0):
+    def go(plain, browser_pages=SITE, replies=(A, B, C), fast=True, installed=True, browser="chromium", mode="model", presses=0, start=ONE, start_page=1):
         asked = []
 
         async def get(self, url):
@@ -83,7 +83,7 @@ def scrape(monkeypatch):
         p = ScraperPipeline(api_key="test-key", fast_pages=fast, read_mode=mode)
         p._brain = Brain(json.dumps(records(names)) for names in replies)
         events = []
-        result = asyncio.run(p.run(ONE, FIELDS, on_event=events.append, max_pages=3, browser=browser))
+        result = asyncio.run(p.run(start, FIELDS, on_event=events.append, max_pages=3, browser=browser, start_page=start_page))
         return result, events, Browser.opened, asked
 
     return go
@@ -194,6 +194,13 @@ def test_too_few_records_send_the_page_to_the_browser(scrape):
 
     assert result["items_count"] == 24 and opened == [ONE, TWO]
     assert "only 3 records" in kinds(events, "fast_page_failed")[0]["reason"]
+
+
+def test_a_continued_run_checks_its_own_first_page(scrape):
+    result, _, opened, asked = scrape(SITE, replies=(B, C), start=TWO, start_page=2)
+
+    assert result["data"] == records(B) + records(C)
+    assert opened == [TWO] and asked == [TWO, THREE] and result["fast_pages"] == [3]
 
 
 # ── deciding ─────────────────────────────────────────────────────────────────

@@ -1,6 +1,8 @@
 // The live state of a run, built from the events the backend streams
 // (see /scrape/stream in api/main.py). Pure: no fetching, no React.
 
+import { withoutStopNotes } from './resume.js';
+
 export const STEPS = ['fetch', 'distill', 'infer', 'validate'];
 
 export const initial = {
@@ -21,7 +23,7 @@ export const initial = {
   shots: {}, // page number -> { image, width, height }
   marks: {}, // page number -> [{ i, x, y, w, h, href }]: where each record is on that page's screenshot
   queued: null, // place in line on a busy public server, else null
-  result: null, // { data, items, pages, elapsed, warnings, selectorPages, selectorNotice }
+  result: null, // { data, items, pages, elapsed, warnings, selectorPages, selectorNotice, resume }
   error: null, // { message, step, elapsed, code }
 };
 
@@ -88,7 +90,7 @@ const onEvent = {
     browser: e.browser,
     ticker: e.again ? 'Still blocked: trying the stealth browser once more' : 'The site blocked the normal browser: trying the stealth one (Camoufox)',
   }),
-  fast_pages_on: () => ({ ticker: 'Page 1 looks the same without the browser, so later pages are read without it' }),
+  fast_pages_on: () => ({ ticker: 'This page looks the same without the browser, so later pages are read without it' }),
   fast_page_failed: (_, e) => ({ ticker: `Page ${e.page} goes back to the browser: ${e.reason}` }),
   retry: (state, e) => ({ retries: state.retries + 1, ticker: `Attempt ${e.attempt} didn't match your fields: ${e.error}` }),
   part_done(state, e) {
@@ -140,9 +142,26 @@ export function partialResult(events, elapsed, why) {
     pages,
     elapsed: elapsed.toFixed(1),
     warnings: [...events.filter((e) => e.type === 'warning').map((e) => e.message), why(pages)],
-    selectorPages: events.filter((e) => e.type === 'selectors_used' && e.page <= pages).map((e) => e.page),
+    selectorPages: events.filter((e) => e.type === 'selectors_used' && finished.some((p) => p.page === e.page)).map((e) => e.page),
     selectorNotice: null,
     stopped: true,
+  };
+}
+
+/** What a run that goes on from an earlier one starts with: that run's pages, records and pictures. */
+function continued(state, base) {
+  const { page, counts } = base.resume;
+  const known = (n) => state.pages.find((p) => p.n === n && p.status === 'done');
+  return {
+    pages: counts.map((records, i) => known(i + 1) || { n: i + 1, url: null, status: 'done', records, html: 0, text: 0, partText: {} }),
+    current: { page },
+    records: base.data,
+    total: base.data.length,
+    shots: state.shots,
+    marks: state.marks,
+    warnings: withoutStopNotes(base.warnings),
+    fallbackModel: state.fallbackModel,
+    ticker: `Going on from page ${page}`,
   };
 }
 
@@ -157,6 +176,7 @@ export function reducer(state, action) {
         startedAt: action.now,
         request: action.request,
         ticker: `Opening ${action.request.url}`,
+        ...(action.base && continued(state, action.base)),
       };
 
     case 'event': {

@@ -2,7 +2,18 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+
+class ContinueFrom(BaseModel):
+    """Where a run that stopped early goes on. The values come from its `page_done` events and `stopped_at`."""
+
+    page: int = Field(..., ge=2, le=50, description="The number of the first page to read now; `url` is its address.")
+    items: int = Field(default=0, ge=0, description="How many records the earlier pages gave.")
+    visited: list[str] = Field(default_factory=list, max_length=100, description="Addresses already opened.")
+    seen_pages: list[str] = Field(
+        default_factory=list, max_length=100, description="The `fingerprint` of each page already read, so a copy is skipped."
+    )
 
 
 class ScrapeRequest(BaseModel):
@@ -109,6 +120,19 @@ class ScrapeRequest(BaseModel):
         default=False,
         description="Same as read_mode 'hybrid'. Kept so older callers keep working; read_mode wins when both are given.",
     )
+    continue_from: ContinueFrom | None = Field(
+        default=None,
+        description="Go on with a run that stopped early. max_pages still counts from page 1; the answer holds only the new pages' records.",
+    )
+
+    @model_validator(mode="after")
+    def _continues_within_the_limit(self) -> "ScrapeRequest":
+        if self.continue_from:
+            if not self.expect_list:
+                raise ValueError("only a list can be continued")
+            if self.continue_from.page > self.max_pages:
+                raise ValueError("continue_from.page is past max_pages")
+        return self
 
 
 class ScrapeResponse(BaseModel):
@@ -136,6 +160,10 @@ class ScrapeResponse(BaseModel):
     fast_pages: list[int] = Field(
         default_factory=list,
         description="Pages read without the browser (when fast_pages was asked for).",
+    )
+    stopped_at: dict | None = Field(
+        default=None,
+        description="The later page that failed, as {page, url}, when the run can go on from there (see continue_from).",
     )
 
 

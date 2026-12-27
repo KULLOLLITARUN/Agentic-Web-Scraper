@@ -46,6 +46,7 @@ export default function App() {
   const [flash, setFlash] = useState(NO_FLASH); // a record picked in the results: its mark blinks
   const [dialog, setDialog] = useState(null); // 'history' | 'settings'
   const [keyAsk, setKeyAsk] = useState(HOSTED && !config.apiKey ? '' : null); // hosted: why a key is asked for, or null
+  const [shown, setShown] = useState(null); // the finished run on screen, as kept in the history
   const [rulesOpen, setRulesOpen] = useState(false);
   const runs = useRuns();
   const scrape = useScrape();
@@ -75,41 +76,57 @@ export default function App() {
     setFlash(NO_FLASH);
   };
 
-  const run = (from = form) => {
-    if (HOSTED && !config.apiKey) {
-      setKeyAsk('Add your key to run a scrape.');
-      return;
-    }
-    const { what, fields, useFields } = from;
-    const schema = buildRequest(from);
-    if (!from.url.trim() || !schema) return;
-    const url = withScheme(from.url);
+  const missingKey = () => {
+    if (!HOSTED || config.apiKey) return false;
+    setKeyAsk('Add your key to run a scrape.');
+    return true;
+  };
+
+  /** Start reading. `request` is what the history keeps of it; `base` is the stopped run it goes on with. */
+  const read = (request, base = null) => {
     clearMarking();
     setPane('page'); // phones follow the run: the page while it is read, then the results
-    runs.countRun();
-    scrape.run({ url, schema, ...limitOptions(from.options), ...config }, {
+    scrape.run({ url: request.url, schema: request.schema, ...limitOptions(request.options), ...config }, {
+      base,
       onDone: (result) => {
         setPane('found');
-        runs.addRun({
-          id: Date.now(),
+        const entry = {
+          ...request,
+          id: base?.id ?? Date.now(),
           timestamp: new Date().toLocaleString(),
-          url,
-          schema,
-          what,
-          fields,
-          useFields,
           itemsCount: result.items,
           pagesScraped: result.pages,
           elapsed: result.elapsed,
           data: result.data,
           warnings: result.warnings,
-        });
+          selectorPages: result.selectorPages,
+          resume: result.resume,
+        };
+        setShown(entry);
+        runs.addRun(entry);
       },
       onError: ({ code, message }) => {
         setPane('found');
         if (HOSTED && code === 'key') setKeyAsk(message);
       },
     });
+  };
+
+  const run = (from = form) => {
+    if (missingKey()) return;
+    const { what, fields, useFields, options } = from;
+    const schema = buildRequest(from);
+    if (!from.url.trim() || !schema) return;
+    runs.countRun();
+    read({ url: withScheme(from.url), schema, what, fields, useFields, options });
+  };
+
+  /** Go on with the stopped run on screen, with the request and options it had. */
+  const continueRun = () => {
+    if (missingKey()) return;
+    const { url, schema, what, fields, useFields, options } = shown;
+    changeForm({ ...formFromRun(shown), options });
+    read({ url, schema, what, fields, useFields, options }, shown);
   };
 
   /** Fill the form from a saved request; returns the form it made. */
@@ -134,6 +151,7 @@ export default function App() {
     changeForm(formFromRun(entry));
     clearMarking();
     scrape.load(entry);
+    setShown(entry);
     setPane('found');
     setDialog(null);
   };
@@ -185,7 +203,7 @@ export default function App() {
         </section>
         <section aria-label="What it found" className={panel('found')}>
           <FoundPanel state={state} form={form} saved={runs.saved} onRunSaved={runSaved} onPickExample={pickExample}
-            onEdit={() => focusOn('#words')} onRerun={() => run()} onOpenSettings={() => setDialog('settings')}
+            onEdit={() => focusOn('#words')} onRerun={() => run()} onContinue={continueRun} onOpenSettings={() => setDialog('settings')}
             focus={focus} onFocus={setFocus} onPick={pickInResults} />
         </section>
       </main>
