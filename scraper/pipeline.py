@@ -17,7 +17,7 @@ from scraper.cache import ExtractionCache
 from scraper.challenge import HUMAN_CHECK_HINT, HUMAN_CHECK_MESSAGE, human_check_in_text, is_human_check_page
 from scraper.chunking import CHUNK_CHARS, OVERLAP_CHARS, merge_items, rest_after, split_text
 from scraper.fastpages import FAST_MISSING, FastPageError, FastPages, curl_cffi_installed
-from scraper.locate import locate_records
+from scraper.locate import find_links, locate_records
 from scraper.pagination import find_next_page, page_fingerprint
 from scraper.robots import RobotsChecker, RobotsDisallowed
 from scraper.safety import UnsafeURLError
@@ -377,7 +377,10 @@ class ScraperPipeline:
                 for message in page_warnings:
                     self._warn(warnings, prefix + message)
                 if expect_list:
-                    self._emit_highlights(page, start_items + len(items), data)
+                    if page in self.fast_read:
+                        await self._emit_links(page, start_items + len(items), data, raw_html, fast.address or page_url)
+                    else:
+                        self._emit_highlights(page, start_items + len(items), data)
                     items.extend(data)
                     page_counts.append(len(data))
                 else:
@@ -453,6 +456,18 @@ class ScraperPipeline:
             return
         if boxes:
             self._emit("highlights", page=page, boxes=[{"i": first + i, **box} for i, box in sorted(boxes.items())])
+
+    async def _emit_links(self, page: int, first: int, records: list[Any], raw_html: str, url: str) -> None:
+        """Tell the UI each record's own address on a page read without the browser, which has no picture to mark."""
+        if not self._screenshots:  # nobody is looking
+            return
+        try:
+            links = await asyncio.to_thread(find_links, records, raw_html, url)
+        except Exception as e:  # links are optional
+            logger.warning("Finding the records' links failed: %s", e)
+            return
+        if links:
+            self._emit("links", page=page, links=[{"i": first + i, "href": href} for i, href in sorted(links.items())])
 
     @staticmethod
     def _next_page(raw_html: str, page_url: str, visited: set[str]) -> str | None:

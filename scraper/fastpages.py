@@ -139,6 +139,8 @@ class FastPages:
         self._first_print = ""
         #: The text of the page fetched before this one, to notice a site that sends it again.
         self._before = ""
+        #: Where the last page came from, after redirects: its links are relative to this.
+        self.address = ""
         #: Whether the next page may be fetched without the browser.
         self.ready = False
 
@@ -254,6 +256,7 @@ class FastPages:
                     body += chunk
                     if len(body) > MAX_BYTES:
                         raise FastPageError("the page is too large")
+                self.address = url
                 return decode(bytes(body), response.charset_encoding)
             finally:
                 await response.aclose()

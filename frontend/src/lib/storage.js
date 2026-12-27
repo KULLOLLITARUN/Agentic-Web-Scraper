@@ -9,10 +9,12 @@ export function loadJson(key) {
   }
 }
 
+/** Whether it was saved. */
 export function saveJson(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    // not saved; nothing else depends on it
+    return false; // nothing else depends on it
   }
 }

@@ -110,7 +110,7 @@ class ScrapeRequest(BaseModel):
     )
     fast_pages: bool = Field(
         default=False,
-        description="Read pages after the first without the browser (about ten times faster) when the site sends the same content that way; pages that need the browser still use it. Pages read this way have no screenshot or highlights. Needs the curl_cffi package.",
+        description="Read pages after the first without the browser (about ten times faster) when the site sends the same content that way; pages that need the browser still use it. Pages read this way have no screenshot or highlights; a 'links' event gives their records' own addresses. Needs the curl_cffi package.",
     )
     read_mode: Literal["model", "hybrid", "selectors"] | None = Field(
         default=None,

@@ -37,7 +37,8 @@ export function useRuns() {
     addRun(entry) {
       setHistory((prev) => {
         const next = [entry, ...prev.filter((r) => r.id !== entry.id)].slice(0, MAX_HISTORY);
-        saveJson(HISTORY, next);
+        // The records matter more than their links when the browser's space runs out.
+        if (!saveJson(HISTORY, next)) saveJson(HISTORY, next.map((r) => ({ ...r, links: undefined })));
         return next;
       });
     },

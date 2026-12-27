@@ -64,7 +64,7 @@ class Brain:
 def scrape(monkeypatch):
     """Runs the site with a fake browser and fake plain requests; returns (result, events, browser's pages, plain ones)."""
 
-    def go(plain, browser_pages=SITE, replies=(A, B, C), fast=True, installed=True, browser="chromium", mode="model", presses=0, start=ONE, start_page=1):
+    def go(plain, browser_pages=SITE, replies=(A, B, C), fast=True, installed=True, browser="chromium", mode="model", presses=0, start=ONE, start_page=1, screenshots=False):
         asked = []
 
         async def get(self, url):
@@ -83,7 +83,8 @@ def scrape(monkeypatch):
         p = ScraperPipeline(api_key="test-key", fast_pages=fast, read_mode=mode)
         p._brain = Brain(json.dumps(records(names)) for names in replies)
         events = []
-        result = asyncio.run(p.run(start, FIELDS, on_event=events.append, max_pages=3, browser=browser, start_page=start_page))
+        result = asyncio.run(p.run(start, FIELDS, on_event=events.append, max_pages=3, browser=browser,
+                                    start_page=start_page, screenshots=screenshots))
         return result, events, Browser.opened, asked
 
     return go
@@ -201,6 +202,25 @@ def test_a_continued_run_checks_its_own_first_page(scrape):
 
     assert result["data"] == records(B) + records(C)
     assert opened == [TWO] and asked == [TWO, THREE] and result["fast_pages"] == [3]
+
+
+def test_records_of_fast_pages_get_their_links_from_the_html(scrape):
+    def linked(names, next_href=None):
+        page = shop(names, next_href)
+        for name in names:
+            page = page.replace(f"<h2>{name}</h2>", f'<h2><a href="/p/{name}">{name}</a></h2>')
+        return page
+
+    pages = {ONE: linked(A, "/2"), TWO: linked(B, "/3"), THREE: linked(C)}
+    result, events, _, _ = scrape(pages, browser_pages=pages, screenshots=True)
+    assert result["fast_pages"] == [2, 3]
+    links = kinds(events, "links")
+    assert [e["page"] for e in links] == [2, 3]
+    # One field of these records is a single digit, so the name alone places them.
+    assert links[0]["links"] == [{"i": 4 + n, "href": f"https://site.test/p/{name}"} for n, name in enumerate(B)]
+
+    _, events, _, _ = scrape(pages, browser_pages=pages)  # nobody is looking
+    assert kinds(events, "links") == []
 
 
 # ── deciding ─────────────────────────────────────────────────────────────────
@@ -324,6 +344,15 @@ def site(monkeypatch):
     server.url = f"http://127.0.0.1:{server.server_address[1]}"
     yield server
     server.shutdown()
+
+
+def test_the_address_a_redirect_led_to_is_kept(site):
+    async def go():
+        async with FastPages(None) as fast:
+            await fast._get(site.url + "/moved")
+            return fast.address
+
+    assert asyncio.run(go()) == site.url + "/page"
 
 
 def get(*urls):

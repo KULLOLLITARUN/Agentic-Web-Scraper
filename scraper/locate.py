@@ -20,10 +20,17 @@ record has a single field) get no box: a wrong highlight is worse than none.
 A placed record also gets ``href``: the link to the item itself, taken from
 its block (``links`` in the layout), so the UI can open the real item page
 without asking the model for URLs.
+
+A page read without the browser has no layout. :func:`find_links` finds the same
+links in its HTML: siblings with the same tag and class stand in for siblings of
+the same width.
 """
 
 import re
 from typing import Any
+from urllib.parse import urljoin
+
+from bs4 import BeautifulSoup, NavigableString, Tag
 
 from scraper.distiller import ACTION_HREF_RE
 
@@ -33,6 +40,8 @@ MAX_AREA_SHARE = 0.3
 MIN_AREA_SHARE = 0.2
 #: Values found in more places than this say little about where a record is.
 MAX_MATCHES = 60
+#: The most pieces of text looked at in a page's HTML.
+MAX_TEXTS = 8000
 
 
 def _norm(text: str) -> str:
@@ -80,6 +89,24 @@ def _matches(needles: list[str], text: str) -> bool:
         if len(short) >= 8 and short != text and n.startswith(short):
             return True
     return False
+
+
+def _short_values(record: Any) -> set[str]:
+    """Text values too short to search for ("It"), which can still be a link's whole text."""
+    values = record.values() if isinstance(record, dict) else [record]
+    return {_norm(v) for v in values if isinstance(v, str) and 0 < len(_norm(v)) < 3}
+
+
+def _is_named_after(text: str, needles: list[list[str]], short: set[str]) -> bool:
+    """Whether a link with this text is named after the record: it shows one of its values."""
+    text = _norm(text)
+    return bool(text) and (text in short or any(_matches(n, text) for n in needles))
+
+
+def _leads_elsewhere(href: str, page: str) -> bool:
+    """A web address that isn't an action (vote, log in...) or the page itself."""
+    return (href.startswith(("http://", "https://")) and not ACTION_HREF_RE.search(href)
+            and href.split("#")[0] != page.split("#")[0])
 
 
 class _Tree:
@@ -192,21 +219,18 @@ def _item_link(tree: "_Tree", block: int, record: Any, layout: dict) -> str | No
     link whose text is one of the record's values (usually the title) wins,
     then a link wrapped around the whole block, then the first in the block.
     """
-    page = (layout.get("url") or "").split("#")[0]
-    needles = _values(record)
+    page = layout.get("url") or ""
+    needles, short = _values(record), _short_values(record)
     best, best_score = None, -1
     for link in layout.get("links") or []:
         href = link.get("h") or ""
         e = link.get("e")
         if not isinstance(e, int) or not 0 <= e < len(tree.els):
             continue
-        if not href.startswith(("http://", "https://")) or ACTION_HREF_RE.search(href):
-            continue
-        if href.split("#")[0] == page:
+        if not _leads_elsewhere(href, page):
             continue
         if tree.inside(e, block):
-            text = _norm(link.get("t") or "")
-            score = 2 if text and any(_matches(n, text) for n in needles) else 0
+            score = 2 if _is_named_after(link.get("t") or "", needles, short) else 0
         elif tree.inside(block, e):
             score = 1
         else:
@@ -223,3 +247,95 @@ def _overlap(a: dict, b: dict) -> float:
     if w <= 0 or h <= 0:
         return 0.0
     return w * h / max(1, min(a["w"] * a["h"], b["w"] * b["h"]))
+
+
+# ── The same links, from the HTML alone ──────────────────────────────────────
+
+
+def _html_blocks(body: Tag) -> dict[int, Tag]:
+    """Elements that look like items in a list: 3+ siblings with the same tag and first class."""
+    groups: dict[tuple, list[Tag]] = {}
+    for el in body.find_all(True):
+        groups.setdefault((id(el.parent), el.name, tuple((el.get("class") or [])[:1])), []).append(el)
+    return {id(el): el for group in groups.values() if len(group) >= 3 for el in group}
+
+
+def _html_texts(body: Tag) -> list[tuple[str, Tag]]:
+    """Each piece of the page's text with the element holding it, as in the layout."""
+    out = [(_norm(s), s.parent) for s in body.find_all(string=True) if type(s) is NavigableString and s.strip()]
+    for name in ("title", "alt", "aria-label"):
+        out += [(_norm(el[name]), el) for el in body.find_all(attrs={name: True})]
+    return [(text, el) for text, el in out if text][:MAX_TEXTS]
+
+
+def find_links(records: list[Any], html: str, url: str) -> dict[int, str]:
+    """``{record index: address of its own page}`` for the records whose link is clear from the HTML."""
+    soup = BeautifulSoup(html, "lxml")
+    body = soup.body
+    if body is None or not records:
+        return {}
+    base = urljoin(url, soup.base.get("href") or "") if soup.base else url
+    for tag in body(["script", "style", "noscript", "template"]):
+        tag.decompose()
+    blocks = _html_blocks(body)
+    if not blocks:
+        return {}
+    texts = _html_texts(body)
+    size = {key: len(el.get_text()) for key, el in blocks.items()}
+    order = {id(el): n for n, el in enumerate(body.find_all(True))}
+    # Elements are told apart by id(): bs4 calls two look-alike elements equal.
+    around: dict[int, list[int]] = {}
+
+    def holders(el: Tag) -> list[int]:
+        if id(el) not in around:
+            around[id(el)] = [id(e) for e in (el, *el.parents) if id(e) in blocks]
+        return around[id(el)]
+
+    options = []
+    for index, record in enumerate(records):
+        needles = _values(record)
+        cover: dict[int, int] = {}
+        for one in needles:
+            found = [el for text, el in texts if _matches(one, text)]
+            if len(found) <= MAX_MATCHES:
+                for key in {key for el in found for key in holders(el)}:
+                    cover[key] = cover.get(key, 0) + 1
+        need = 2 if len(needles) >= 2 else 1
+        options += [(-n, index, size[key], order[key], key) for key, n in cover.items() if n >= need]
+
+    # Best matches first, then page order; one block per record, none inside another.
+    links: dict[int, str] = {}
+    done: set[int] = set()
+    taken: set[int] = set()  # the blocks used, and everything around them
+    used: set[int] = set()
+    for _, index, _, _, key in sorted(options):
+        parents = {id(p) for p in blocks[key].parents}
+        if index in done or key in taken or parents & used:
+            continue
+        done.add(index)
+        used.add(key)
+        taken |= {key} | parents
+        href = _html_item_link(blocks[key], records[index], base, url)
+        if href:
+            links[index] = href
+    return links
+
+
+def _html_item_link(block: Tag, record: Any, base: str, page: str) -> str | None:
+    """:func:`_item_link` for an element of the HTML."""
+    needles, short = _values(record), _short_values(record)
+    wrapped = [a for a in (block, *block.parents) if a.name == "a" and a.get("href")]
+    best, best_score = None, -1
+    for a in [*block.find_all("a", href=True), *wrapped]:
+        try:
+            href = urljoin(base, a["href"].strip())
+        except ValueError:  # not an address at all
+            continue
+        if not _leads_elsewhere(href, page):
+            continue
+        around = any(a is w for w in wrapped)
+        score = 1 if around else 2 if _is_named_after(a.get_text(" "), needles, short) else 0
+        if score > best_score:  # ties: the first in page order
+            best, best_score = href, score
+    # A record with one value matched on that alone, so its link has to show it too.
+    return best if best_score > 0 or len(needles) >= 2 else None
