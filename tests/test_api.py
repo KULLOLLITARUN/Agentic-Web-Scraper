@@ -50,6 +50,7 @@ def test_settings_are_passed_to_pipeline(client):
             "use_cache": False,
             "respect_robots": False,
             "allow_bad_certs": True,
+            "fast_pages": True,
         },
     )
 
@@ -60,6 +61,7 @@ def test_settings_are_passed_to_pipeline(client):
         "use_cache": False,
         "respect_robots": False,
         "allow_bad_certs": True,
+        "fast_pages": True,
         "max_retries": 3,
         "model": "openai/gpt-oss-20b",
         "api_key": "k",

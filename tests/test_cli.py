@@ -73,6 +73,7 @@ def test_defaults_when_only_url_and_schema_are_given(monkeypatch, pipeline):
         "learn_selectors": False,
         "read_mode": None,
         "allow_bad_certs": False,
+        "fast_pages": False,
     }
     url, schema, kwargs = pipeline.run_args
     assert (url, schema) == ("https://example.com", "get titles")
@@ -96,6 +97,7 @@ def test_every_option_reaches_the_pipeline(monkeypatch, pipeline, tmp_path):
         "--no-cache",
         "--ignore-robots",
         "--allow-bad-certs",
+        "--fast-pages",
     )
 
     assert pipeline.init == {
@@ -106,6 +108,7 @@ def test_every_option_reaches_the_pipeline(monkeypatch, pipeline, tmp_path):
         "learn_selectors": True,
         "read_mode": "hybrid",
         "allow_bad_certs": True,
+        "fast_pages": True,
     }
     _, _, kwargs = pipeline.run_args
     assert kwargs == {"expect_list": False, "max_pages": 4, "browser": "camoufox"}

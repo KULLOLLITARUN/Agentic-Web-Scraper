@@ -82,6 +82,7 @@ async def run_scrape(
     learn_selectors: bool = False,
     read_mode: str | None = None,
     allow_bad_certs: bool = False,
+    fast_pages: bool = False,
 ) -> None:
     """
     Execute the AI scraping pipeline and display results via Rich output.
@@ -113,6 +114,8 @@ async def run_scrape(
         "selectors" (only selectors saved by an earlier hybrid run, no model, no API key).
     allow_bad_certs : bool
         Read a site even when its security certificate can't be trusted.
+    fast_pages : bool
+        Read pages after the first without the browser when the site allows it.
     browser : str
         "chromium" (default) or "camoufox", a stealth Firefox for sites that block Chromium.
     """
@@ -147,7 +150,7 @@ async def run_scrape(
             result = await ScraperPipeline(
                 max_retries=max_retries, use_cache=use_cache, respect_robots=respect_robots,
                 page_format=page_format, learn_selectors=learn_selectors, read_mode=read_mode,
-                allow_bad_certs=allow_bad_certs,
+                allow_bad_certs=allow_bad_certs, fast_pages=fast_pages,
             ).run(
                 url, schema, expect_list=expect_list, max_pages=max_pages, browser=browser
             )
@@ -165,6 +168,9 @@ async def run_scrape(
         if result.get("selector_pages"):
             pages = result["selector_pages"]
             summary_table.add_row("Without the model:", f"{len(pages)} page(s): {', '.join(map(str, pages))}")
+        if result.get("fast_pages"):
+            pages = result["fast_pages"]
+            summary_table.add_row("Without the browser:", f"{len(pages)} page(s): {', '.join(map(str, pages))}")
         summary_table.add_row("Elapsed time:", f"{elapsed}s")
         console.print(
             Panel(
@@ -308,6 +314,12 @@ def main() -> None:
              "It may not be the real site; only for sites you know.",
     )
     parser.add_argument(
+        "--fast-pages",
+        action="store_true",
+        help="Read pages after the first without the browser, when the site sends the same content that way "
+             "(needs: pip install curl_cffi).",
+    )
+    parser.add_argument(
         "--log-level",
         default="WARNING",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
@@ -336,6 +348,7 @@ def main() -> None:
             learn_selectors=args.learn_selectors,
             read_mode=args.read_mode,
             allow_bad_certs=args.allow_bad_certs,
+            fast_pages=args.fast_pages,
         )
     )
 

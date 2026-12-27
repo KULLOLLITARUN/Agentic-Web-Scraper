@@ -13,6 +13,7 @@ export const DEFAULT_OPTIONS = {
   browser: 'chromium',
   readMode: 'model',
   allowBadCerts: false,
+  fastPages: false,
 };
 
 export const withScheme = (url) => (/^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`);

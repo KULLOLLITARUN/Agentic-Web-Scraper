@@ -44,6 +44,8 @@ export default function Advanced({ options, setOption, selectorStatus }) {
             checked={options.browser === 'camoufox'} onChange={(on) => setOption('browser', on ? 'camoufox' : 'chromium')} />
           <Toggle label="Open sites with a bad certificate" title="Read a site even when its security certificate is expired or can't be trusted. It may not be the real site, so use this only for sites you know."
             checked={options.allowBadCerts} onChange={set('allowBadCerts')} />
+          <Toggle label="Fast later pages (no pictures)" title="Read pages after the first without the browser, when the site sends the same content that way. Much faster, but those pages have no picture, no marks and no open links. Needs the curl_cffi package."
+            checked={Boolean(options.fastPages)} onChange={set('fastPages')} />
           <ReadMode options={options} setOption={setOption} status={selectorStatus} />
         </>
       )}

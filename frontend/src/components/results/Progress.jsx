@@ -28,13 +28,14 @@ function Dot({ number, state }) {
 function PageTile({ n, page }) {
   if (!page) return <div className="rounded-sm border border-dashed border-line2 px-2.5 py-2 text-faint font-mono">page {n}</div>;
   const live = page.status === 'running';
+  const skipped = [page.viaSelectors && 'model', page.viaFast && 'browser'].filter(Boolean).join(' or ');
   return (
     <div className={`rounded-sm border bg-surface px-2.5 py-2 transition-colors ${live ? 'border-pencil' : 'border-line'}`}>
       <div className="flex justify-between">
         <span className="font-mono">page {n}</span>
         <span className={live ? 'text-pencil' : 'text-ok'}>{live ? 'reading' : `${page.records} ✓`}</span>
       </div>
-      {page.viaSelectors && <div className="text-muted mt-0.5">read without the model</div>}
+      {skipped && <div className="text-muted mt-0.5">read without the {skipped}</div>}
     </div>
   );
 }
@@ -46,7 +47,7 @@ export default function Progress({ state, ...marking }) {
   const listing = request.maxPages > 1 && state.records.length > 0; // the steps then make room for the records
   const page = pages.find((p) => p.n === current.page) || {};
   const detail = {
-    fetch: page.html ? `${(page.html / 1024).toFixed(1)} KB of HTML` : `opening in ${(state.browser || request.browser) === 'camoufox' ? 'Camoufox' : 'Chromium'}`,
+    fetch: page.html ? `${(page.html / 1024).toFixed(1)} KB of HTML` : page.viaFast ? 'without the browser' : `opening in ${(state.browser || request.browser) === 'camoufox' ? 'Camoufox' : 'Chromium'}`,
     distill: page.text ? `${page.text.toLocaleString()} characters left` : '',
     infer: [current.parts && `part ${current.part} of ${current.parts}`, current.attempt > 1 && `attempt ${current.attempt}`].filter(Boolean).join(', '),
     validate: retries ? `${retries} asked again` : '',

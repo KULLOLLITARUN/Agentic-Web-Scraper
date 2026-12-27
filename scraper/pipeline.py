@@ -16,6 +16,7 @@ from scraper.brain import Brain, InputTooLargeError, PROMPT_VERSION, SYSTEM_PROM
 from scraper.cache import ExtractionCache
 from scraper.challenge import HUMAN_CHECK_HINT, HUMAN_CHECK_MESSAGE, human_check_in_text, is_human_check_page
 from scraper.chunking import CHUNK_CHARS, OVERLAP_CHARS, merge_items, rest_after, split_text
+from scraper.fastpages import FAST_MISSING, FastPageError, FastPages, curl_cffi_installed
 from scraper.locate import locate_records
 from scraper.pagination import find_next_page, page_fingerprint
 from scraper.robots import RobotsChecker
@@ -144,6 +145,9 @@ class ScraperPipeline:
             before giving up.  Defaults to ``3``.
         allow_bad_certs: Read a site even when its certificate doesn't prove it
             is the real one (with a warning) instead of stopping.
+        fast_pages: Read pages after the first without the browser when the site
+            sends the same content that way (see :mod:`scraper.fastpages`). Those
+            pages have no picture.
     """
 
     def __init__(
@@ -158,6 +162,7 @@ class ScraperPipeline:
         learn_selectors: bool = False,
         read_mode: str | None = None,
         allow_bad_certs: bool = False,
+        fast_pages: bool = False,
     ) -> None:
         self.max_retries = max_retries
         #: ``learn_selectors=True`` is the older way to ask for "hybrid".
@@ -173,6 +178,9 @@ class ScraperPipeline:
         self._validator = Validator()
         self._robots = RobotsChecker(verify=not allow_bad_certs) if respect_robots else None
         self._allow_bad_certs = allow_bad_certs
+        self._fast_pages = fast_pages
+        #: Pages of the last run that were read without the browser.
+        self.fast_read: list[int] = []
         self._cache = _open_cache() if use_cache else None
         #: Learned selectors per site and request; None unless learn_selectors is on.
         self._wrappers = _open_wrappers() if self._mode != "model" else None
@@ -264,6 +272,7 @@ class ScraperPipeline:
             * ``pages_scraped`` (*int*) — how many pages were read.
             * ``warnings`` (*list[str]*) — reasons the data may be incomplete
               (page text cut off, model output cut off, a later page failed).
+            * ``fast_pages`` (*list[int]*) — pages read without the browser.
 
         Raises:
             RuntimeError: If the first page can't be extracted after all
@@ -274,6 +283,7 @@ class ScraperPipeline:
         self._screenshots = screenshots
         self.selector_pages = []
         self.selector_notice = None
+        self.fast_read = []
         if self._mode == "selectors":
             if not expect_list:
                 raise ValueError("Saved selectors only read lists of records. Use Hybrid or Model for a single record.")
@@ -295,7 +305,13 @@ class ScraperPipeline:
         self._human_check_text = False
         told_switched = False
 
-        async with _RunBrowser(browser, headless=headless, allow_bad_certs=self._allow_bad_certs) as opened:
+        async def distill(html: str, address: str) -> str:
+            return await self._distill(html, address, schema_description)
+
+        async with (
+            _RunBrowser(browser, headless=headless, allow_bad_certs=self._allow_bad_certs) as opened,
+            FastPages(distill) as fast,
+        ):
             while page_url and pages_scraped < max_pages:
                 page = pages_scraped + 1
                 visited.add(page_url)
@@ -307,7 +323,7 @@ class ScraperPipeline:
                             self._warn(warnings, unchecked)
                     usual = min(page_counts) if page_counts and min(page_counts) >= SHORT_PAGE_MIN else None
                     data, raw_html, page_warnings = await self._scrape_unblocked(
-                        opened, page_url, page, max_pages, schema_description,
+                        opened, fast, page_url, page, max_pages, schema_description,
                         expect_list, scroll, max_scrolls, usual=usual, load_more=load_more,
                     )
                 except _RepeatedPage as repeat:
@@ -353,7 +369,10 @@ class ScraperPipeline:
                     **({"records": data} if expect_list else {}),
                 )
 
+                this_url = page_url
                 page_url = self._next_page(raw_html, page_url, visited) if page < max_pages else None
+                if self._fast_pages and page == 1 and page_url:
+                    await self._try_fast_pages(opened, fast, this_url, raw_html, data, page_url, warnings)
 
         self._emit("step", step="done")
 
@@ -367,7 +386,37 @@ class ScraperPipeline:
             "selector_pages": list(self.selector_pages),
             "read_mode": self._mode,
             "selector_notice": self.selector_notice,
+            "fast_pages": list(self.fast_read),
         }
+
+    async def _distill(self, raw_html: str, url: str, schema_description: str) -> str:
+        """The page as the text the model reads. Parsing is CPU-bound, so it runs off the event loop."""
+        return await asyncio.to_thread(
+            self._distiller.distill, raw_html, url, markdown=self._markdown, request=schema_description,
+            **wanted_attributes(schema_description),
+        )
+
+    async def _try_fast_pages(
+        self, opened: _RunBrowser, fast: FastPages, url: str, raw_html: str, data: list[Any], next_url: str,
+        warnings: list[str],
+    ) -> None:
+        """After page 1: find out whether the later pages can be read without the browser."""
+        try:
+            if not curl_cffi_installed():
+                raise FastPageError(FAST_MISSING)
+            if opened.name == "camoufox":
+                raise FastPageError("the site needs the stealth browser")
+            if getattr(opened.nav, "bad_certificates", None):
+                raise FastPageError("the site has a bad security certificate")
+            if getattr(opened.nav, "load_more_presses", 0):
+                raise FastPageError("the list grows with a “Load more” button")
+            pause = self._robots.crawl_delay(url) if self._robots is not None else None
+            await fast.prove(url, raw_html, data, next_url, pause)
+        except FastPageError as e:
+            self._warn(warnings, f"Later pages were read in the browser as usual, not the faster way: {e}.")
+            return
+        logger.info("Page 1 is the same without the browser; reading later pages without it.")
+        self._emit("fast_pages_on")
 
     def _emit_highlights(self, page: int, first: int, records: list[Any]) -> None:
         """Tell the UI where this page's records are on its screenshot."""
@@ -391,8 +440,19 @@ class ScraperPipeline:
             return None
         return next_url
 
-    async def _scrape_unblocked(self, opened: _RunBrowser, url: str, page: int, *args: Any, **options: Any) -> tuple[Any, str, list[str]]:
-        """:meth:`_scrape_page`, tried again in another browser when the site blocks this one."""
+    async def _scrape_unblocked(
+        self, opened: _RunBrowser, fast: FastPages, url: str, page: int, *args: Any, **options: Any
+    ) -> tuple[Any, str, list[str]]:
+        """:meth:`_scrape_page`, tried again in the browser, or in another one, when the page can't be read this way."""
+        if fast.ready and opened.name != "camoufox":
+            try:
+                result = await self._scrape_page(opened.nav, url, page, *args, fast=fast, **options)
+                self.fast_read.append(page)
+                return result
+            except FastPageError as e:
+                fast.missed(e)
+                logger.info("Page %d goes back to the browser: %s", page, e)
+                self._emit("fast_page_failed", page=page, reason=str(e), off=not fast.ready)
         opened.relaunched = False
         while True:
             try:
@@ -415,14 +475,18 @@ class ScraperPipeline:
         max_scrolls: int,
         usual: int | None = None,
         load_more: int = 0,
+        fast: FastPages | None = None,
     ) -> tuple[Any, str, list[str]]:
         """Fetch, distil and extract one page. Returns ``(data, raw_html, warnings)``.
 
         *usual* is the fewest records an earlier page had; a page coming back
         with far fewer is read once more and the larger result kept.
+
+        With *fast* the page is fetched without the browser. Whenever it then looks
+        wrong, :class:`FastPageError` is raised, so that the browser reads it.
         """
         # ── Step 1: Fetch ────────────────────────────────────────────────────
-        self._emit("step", step="fetch", page=page, max_pages=max_pages, url=url)
+        self._emit("step", step="fetch", page=page, max_pages=max_pages, url=url, **({"fast": True} if fast else {}))
         logger.info(
             "[1/5] Navigator: Fetching %s (page %d/%d, scroll=%s, max_scrolls=%d)",
             url,
@@ -431,13 +495,17 @@ class ScraperPipeline:
             scroll,
             max_scrolls,
         )
-        raw_html: str = await nav.fetch(
-            url, scroll=scroll, max_scrolls=max_scrolls, screenshot=self._screenshots, load_more=load_more
-        )
-        presses = getattr(nav, "load_more_presses", 0)
-        if presses:
-            self._emit("loaded_more", page=page, presses=presses)
-        shot = getattr(nav, "last_screenshot", None) if self._screenshots else None
+        if fast:
+            raw_html: str = await fast.read(url, self._seen_pages)
+            shot = None
+        else:
+            raw_html = await nav.fetch(
+                url, scroll=scroll, max_scrolls=max_scrolls, screenshot=self._screenshots, load_more=load_more
+            )
+            presses = getattr(nav, "load_more_presses", 0)
+            if presses:
+                self._emit("loaded_more", page=page, presses=presses)
+            shot = getattr(nav, "last_screenshot", None) if self._screenshots else None
         self._layout = shot.get("layout") if shot else None
         if shot:
             # Shown in the UI next to the results; never stored in the result.
@@ -456,20 +524,19 @@ class ScraperPipeline:
         self._seen_pages.add(fingerprint)
 
         # ── Learned selectors: read the page without the model when they fit ──
-        read = await self._read_with_selectors(raw_html, url, page, schema_description, expect_list, usual)
+        read = await self._read_with_selectors(raw_html, url, page, schema_description, expect_list, usual, bool(fast))
         if read is not None:
             return read, raw_html, self._blank_note()
+        if fast and self._why_not:
+            self._seen_pages.discard(fingerprint)  # the browser may see the same text
+            raise FastPageError(f"the saved selectors don't fit it ({self._why_not})")
         if self._mode == "selectors":
             raise RuntimeError(self._selectors_only_message())
 
         # ── Step 2: Distil ───────────────────────────────────────────────────
         logger.info("[2/5] Distiller: Cleaning HTML (%d chars raw)", len(raw_html))
         self._emit("step", step="distill", html_chars=len(raw_html))
-        # BeautifulSoup parsing is CPU-bound; keep it off the event loop.
-        cleaned: str = await asyncio.to_thread(
-            self._distiller.distill, raw_html, url, markdown=self._markdown, request=schema_description,
-            **wanted_attributes(schema_description),
-        )
+        cleaned: str = await self._distill(raw_html, url, schema_description)
         logger.info("       %d chars after distillation", len(cleaned))
 
         # A human check is not content: say so instead of asking the model about it.
@@ -508,6 +575,9 @@ class ScraperPipeline:
 
         base = list(warnings)  # notes from fetching and distilling
         data = await read(warnings)
+        if fast and usual and len(data) < usual * SHORT_PAGE_SHARE:
+            self._seen_pages.discard(fingerprint)
+            raise FastPageError(f"it gave only {len(data)} records, earlier pages had {usual} or more")
         if usual and len(data) < usual * SHORT_PAGE_SHARE:
             logger.info("Only %d records (earlier pages had %d+); reading the page again.", len(data), usual)
             second = list(base)
@@ -578,12 +648,16 @@ class ScraperPipeline:
         schema_description: str,
         expect_list: bool,
         usual: int | None,
+        fast: bool = False,
     ) -> list[Any] | None:
         """Records read with selectors learned earlier, or None to ask the model.
 
         A wrapper that doesn't fit gives way to the one it replaced, if that fits.
         Every SPOT_CHECK_EVERY-th accepted read is not used: the model reads the
         page too and :meth:`_learn_selectors` compares the two answers.
+
+        *fast*: the page came without the browser. A misfit then says nothing about
+        the selectors yet, as the browser reads the page next.
         """
         self._spot = None
         self._stale = None
@@ -604,6 +678,9 @@ class ScraperPipeline:
                     wrapper, records = older, back
                     logger.info("Page %d: the newer selectors didn't fit; went back to the ones before.", page)
                     self._emit("selectors_rolled_back", page=page)
+            if records is None and fast:
+                self._why_not = why
+                return None
             if records is None:
                 wrapper.rejects += 1
                 self._why_not = why

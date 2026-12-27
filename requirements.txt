@@ -9,6 +9,7 @@ beautifulsoup4>=4.14
 lxml>=6.0
 httpx>=0.28        # robots.txt checks (and the API tests)
 diskcache>=5.6     # extraction cache
+curl_cffi>=0.17    # later pages without the browser ("fast_pages"); the app works without it
 
 # CLI
 rich>=13.9
