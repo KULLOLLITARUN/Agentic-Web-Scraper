@@ -173,3 +173,9 @@ test('a run stopped early says why, by you or by a problem', () => {
   const [broken] = groupNotes(['Stopped after page 2: Lost connection to the backend before the scrape finished.']);
   assert.deepEqual([broken.title, broken.details.length], ['Stopped early', 1]);
 });
+
+test('a field left blank by saved selectors is one note for all pages', () => {
+  const said = 'Left blank by the saved selectors: "ot". No record had a value there on the page they were learned from.';
+  const notes = groupNotes([`Page 2: ${said}`, `Page 3: ${said}`]);
+  assert.deepEqual([notes.length, notes[0].title, notes[0].where], [1, 'Fields left blank', 'pages 2–3']);
+});

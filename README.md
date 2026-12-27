@@ -71,7 +71,7 @@ Step by step:
                 press "Load more", screenshot + element layout
         │
         ▼
- 2. Distiller   HTML → plain text (scripts, nav, footers, SVG removed;
+ 2. Distiller   HTML → plain text (scripts, nav, page footer, SVG removed;
                 links kept only when you ask for them)
         │
         ▼
@@ -212,9 +212,23 @@ Keeping them honest: every 10th page read this way, the model reads the page too
 
 Selectors are only learned when every field's value appears on the page as it is (text, a number inside text, an attribute, a class name, or a list of elements). Fields the model has to work out, such as a yes/no from wording, are never wrapped, nor are items that span several rows (Hacker News) or single records. They are kept 30 days under `.cache/`, per site and request.
 
+A field that was empty in every record of the first page has nothing to learn from. The other fields are still learned, that one is left blank on the pages read with selectors, and a note says so on each of them.
+
 How well it has been tested: on saved pages of Books to Scrape, Quotes to Scrape and the Scrape This Site hockey table, selectors learned from page 1 read page 2 with every field exact, and pages with renamed classes or a missing column were refused. That used the pages' own correct values as the model's answer.
 
-It has also been run live with a real model on Quotes to Scrape (5 pages, 50 quotes). The model read page 1 once and the selectors read pages 2 to 5; all 50 records matched an independent parse of the HTML. Reading the same pages again with saved selectors only (no model, no API key) gave the same 50 records. The check against the model on the 10th use agreed on every value, and a page of a different shape (the site's login form) was refused with a message. That is one site with clean, repeated markup. Tables, optional fields, items that span several rows and pages built by JavaScript have not been tried live, so the feature stays experimental and off by default.
+It has also been run live with a real model on Quotes to Scrape (5 pages, 50 quotes). The model read page 1 once and the selectors read pages 2 to 5; all 50 records matched an independent parse of the HTML. Reading the same pages again with saved selectors only (no model, no API key) gave the same 50 records. The check against the model on the 10th use agreed on every value, and a page of a different shape (the site's login form) was refused with a message.
+
+It was then tried on saved pages of more real sites (up to 3 pages each), every value compared with a separate parse of the HTML:
+
+| Site | Page 1 read by | Values right on later pages |
+|---|---|---|
+| ScrapingCourse shop | the model | 64 of 64 |
+| Scrape This Site hockey table | the model | 100 of 100 |
+| Web Scraper test shop | known answers | 48 of 48 |
+| WordPress.org plugins | the model | 120 of 120 |
+| Goodreads list | known answers | 600 of 600 |
+
+"Known answers" means the page's own correct values stood in for the model's answer, which tests the selectors and not the model. Items that span several rows have not been tried live, and these are few sites, so the feature stays experimental and off by default.
 
 ---
 

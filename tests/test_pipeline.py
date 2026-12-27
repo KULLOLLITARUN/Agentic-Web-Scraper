@@ -1141,3 +1141,14 @@ def test_there_is_no_notice_when_selectors_were_saved_or_not_asked_for(monkeypat
     assert saved["selector_notice"] is None
     model, _ = run_mode(monkeypatch, "model", JOBS, [json.dumps(records(A))], max_pages=1)
     assert model["selector_notice"] is None
+
+
+def test_a_field_the_selectors_leave_blank_is_reported_on_each_such_page(monkeypatch):
+    answer = [{**r, list(r)[-1]: None} for r in records(A)]
+    result, _ = run_mode(monkeypatch, "hybrid", JOBS, [json.dumps(answer)])
+    name = list(records(A)[0])[-1]
+
+    assert result["selector_pages"] == [2, 3]
+    assert [w[:7] for w in result["warnings"]] == ["Page 2:", "Page 3:"]
+    assert all(f'Left blank by the saved selectors: "{name}"' in w for w in result["warnings"])
+    assert all(r[name] is None for r in result["data"])

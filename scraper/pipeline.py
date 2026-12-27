@@ -131,6 +131,8 @@ class ScraperPipeline:
         self._stale: Wrapper | None = None
         #: Why the last page was not read with saved selectors (for the "selectors" mode's error).
         self._why_not: str | None = None
+        #: Fields the selectors used for the last page can't read (see Wrapper.blank).
+        self._blank: list[str] = []
         #: Why no selectors were saved from the model's last answer, when it was not possible.
         self.selector_notice: str | None = None
         #: While True the cache is written but not read: a page read again because
@@ -385,7 +387,7 @@ class ScraperPipeline:
         # ── Learned selectors: read the page without the model when they fit ──
         read = await self._read_with_selectors(raw_html, url, page, schema_description, expect_list, usual)
         if read is not None:
-            return read, raw_html, []
+            return read, raw_html, self._blank_note()
         if self._mode == "selectors":
             raise RuntimeError(self._selectors_only_message())
 
@@ -475,6 +477,16 @@ class ScraperPipeline:
                 return None, f"values did not pass the field checks ({e})"
         return records, why
 
+    def _blank_note(self) -> list[str]:
+        """A warning when the selectors just used can't read some of the fields."""
+        if not self._blank:
+            return []
+        names = ", ".join(f'"{name}"' for name in self._blank)
+        return [
+            f"Left blank by the saved selectors: {names}. No record had a value there on the page they were "
+            "learned from. If this page does show one, read it with the AI model instead."
+        ]
+
     def _selectors_only_message(self) -> str:
         if self._why_not is None:
             return (
@@ -504,6 +516,7 @@ class ScraperPipeline:
         self._spot = None
         self._stale = None
         self._why_not = None
+        self._blank = []
         if self._wrappers is None or not expect_list:
             return None
         key = WrapperStore.key(url, schema_description)
@@ -541,6 +554,7 @@ class ScraperPipeline:
             return None
         logger.info("Page %d read with learned selectors (%d records, no model call).", page, len(records))
         self.selector_pages.append(page)
+        self._blank = wrapper.blank
         self._emit("selectors_used", page=page, items=len(records))
         return records
 

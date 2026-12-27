@@ -5,6 +5,7 @@ HTML-to-clean-text distiller using BeautifulSoup.
 """
 
 import re
+from collections import Counter
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Comment, NavigableString, Tag
@@ -13,7 +14,7 @@ from scraper.pagedata import attach_facts, described_items
 
 REMOVE_TAGS = [
     "script", "style", "meta", "link", "noscript",
-    "footer", "nav", "aside", "iframe",
+    "nav", "aside", "iframe",
     "svg",
 ]
 
@@ -60,6 +61,11 @@ LINK_HEADER = "Page URL: {url} (links shown as /path are on this site; give full
 # <header> tags inside these are content (e.g. an article's title), not chrome.
 CONTENT_CONTAINERS = ["article", "main", "section"]
 
+# A <footer> inside one of these belongs to an item (its author, its price), and
+# so does one of several alike: a page has one footer of its own, not one per card.
+ITEM_CONTAINERS = ["article", "li"]
+MIN_ITEM_FOOTERS = 3
+
 # Total page text kept. Long pages are sent to the model in parts
 # (scraper.chunking), so this is ~3 requests' worth, not one.
 MAX_CHARS = 40_000
@@ -99,7 +105,8 @@ class Distiller:
            ``<link>``, ``<noscript>``, ``<footer>``, ``<nav>``,
            ``<aside>``, ``<iframe>``, ``<svg>``, and page-level
            ``<header>`` (headers inside ``<article>``/``<main>``/``<section>``
-           often hold item titles, so those are kept).
+           often hold item titles, so those are kept). The footer of an item
+           is kept too; see :func:`_remove_page_footers`.
         3. Strip all HTML comments.
         4. Keep data that lives in attributes rather than text:
            images become ``[image: alt]``, ``title``/``aria-label``
@@ -141,6 +148,8 @@ class Distiller:
             for tag in soup.find_all(tag_name):
                 tag.decompose()
 
+        _remove_page_footers(soup)
+
         for tag in soup.find_all("header"):
             if not tag.find_parent(CONTENT_CONTAINERS):
                 tag.decompose()
@@ -175,6 +184,22 @@ class Distiller:
             text = text[: self.max_chars] + TRUNCATION_SUFFIX
 
         return text
+
+
+def _remove_page_footers(soup: BeautifulSoup) -> None:
+    """Drop the site's footer, but not the small ones that are part of each item.
+
+    WordPress.org's plugin cards keep the author and the number of installs in one.
+    """
+    def look(footer: Tag) -> tuple:
+        around = footer.parent
+        return tuple(footer.get("class") or []), around.name, tuple(around.get("class") or [])
+
+    footers = [f for f in soup.find_all("footer") if not f.find_parent("footer")]
+    alike = Counter(look(f) for f in footers)
+    page_footers = [f for f in footers if not f.find_parent(ITEM_CONTAINERS) and alike[look(f)] < MIN_ITEM_FOOTERS]
+    for footer in page_footers:
+        footer.decompose()
 
 
 def _resolve(url: str, base_url: str | None) -> str:

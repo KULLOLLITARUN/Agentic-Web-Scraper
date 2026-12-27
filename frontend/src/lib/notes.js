@@ -10,6 +10,7 @@ const KINDS = [
   { id: 'short', test: /Only \d+ records here/, title: 'Fewer records than earlier pages', hint: 'It was read twice; the page may be shorter, or some were missed.', action: 'rerun' },
   { id: 'stopped', test: /Stopped after page/, title: 'Stopped early', hint: 'Something went wrong after that; the records from the finished pages are kept.' },
   { id: 'certificate', test: /^The security certificate of/, title: "This site couldn't prove who it is" },
+  { id: 'blank', test: /^(Page \d+: )?Left blank by the saved selectors/, title: 'Fields left blank', hint: 'They were empty on the page the selectors were learned from. Read with the AI model to fill them.' },
   { id: 'cancelled', test: /You stopped the run/, title: 'Stopped early' },
 ];
 const OTHER = { id: 'other', title: 'Note' };

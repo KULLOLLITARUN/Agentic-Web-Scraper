@@ -278,3 +278,82 @@ def test_a_cut_off_value_does_not_agree_with_different_or_shorter_text():
     tiny = records(ROWS_A)
     tiny[0]["title"] = "A ..."  # too little before the dots to say what it was cut from
     assert agreement(w, full, tiny) < 1.0
+
+
+# ── class names, cut-off titles and empty columns seen on real sites ─────────
+
+
+def test_class_names_that_are_not_plain_css_can_be_learned():
+    def odd(rows):
+        cards = "".join(
+            f'<div class="md:w-1/2 #3a3247"><b class="p-2.5 [&>a]:x">{t}</b><i class="#585163">£{p}</i></div>' for t, p in rows
+        )
+        return f"<main>{cards}</main>"
+
+    first, second = [("Alpha", 1.5), ("Beta", 2.5), ("Gamma", 3.5)], [("Delta", 4.5), ("Zeta", 5.5), ("Eta", 6.5)]
+    wrapper, why = learn(odd(first), [{"title": t, "price": p} for t, p in first], {"title": "string", "price": "float"})
+
+    assert why == "ok"
+    assert apply(odd(second), wrapper) == ([{"title": t, "price": p} for t, p in second], None)
+
+
+def short_titles(rows):
+    """Titles cut off only when they are long, with the full one in ``title``."""
+    return "<main>" + "".join(
+        f'<div class="card"><a title="{t}">{t if len(t) < 16 else t[:12] + "..."}</a><b>{n} left</b></div>' for t, n in rows
+    ) + "</main>"
+
+
+def test_a_title_cut_off_only_on_a_later_page_is_read_in_full():
+    first = [("Packard 255", 1), ("Aspire E1", 2), ("ThinkPad X1", 3)]  # none is long enough to be cut
+    second = [("Aspire A515-51-5654", 4), ("Latitude 5480", 5), ("VivoBook Max Pro", 6)]
+    wrapper, _ = learn(short_titles(first), [{"title": t, "left": n} for t, n in first], {"title": "string", "left": "int"})
+
+    assert apply(short_titles(second), wrapper)[0] == [{"title": t, "left": n} for t, n in second]
+
+
+def test_cut_off_text_is_kept_when_the_title_attribute_says_something_else():
+    html = '<main>' + '<div class="card"><a title="Open this page">A very long na...</a></div>' * 3 + "</main>"
+    wrapper = Wrapper("div.card", {"name": {"sel": "a", "get": "text", "type": "str"}}, {"name": 1.0}, 3)
+
+    assert apply(html, wrapper)[0][0] == {"name": "A very long na..."}
+
+
+def games(rows):
+    return "<table>" + "".join(
+        f'<tr class="team"><td class="name">{n}</td><td class="ot">{"" if o is None else o}</td><td class="wins">{w}</td></tr>'
+        for n, o, w in rows
+    ) + "</table>"
+
+
+GAME_TYPES = {"name": "string", "ot": "int", "wins": "int"}
+
+
+def game_records(rows):
+    return [{"name": n, "ot": o, "wins": w} for n, o, w in rows]
+
+
+def test_a_column_empty_everywhere_is_left_blank_and_the_others_are_learned():
+    first = [("Bruins", None, 44), ("Sabres", None, 31), ("Flames", None, 46)]
+    wrapper, why = learn(games(first), game_records(first), GAME_TYPES)
+    got, _ = apply(games([("Wings", None, 34), ("Oilers", None, 37), ("Kings", None, 45)]), wrapper)
+
+    assert why == "ok" and wrapper.blank == ["ot"]
+    assert [list(r) for r in got] == [["name", "ot", "wins"]] * 3  # the order asked for
+    assert got[0] == {"name": "Wings", "ot": None, "wins": 34}
+
+
+def test_a_blank_column_survives_storage_and_disagrees_once_the_model_reads_values_there():
+    first = [("Bruins", None, 44), ("Sabres", None, 31), ("Flames", None, 46)]
+    wrapper = Wrapper.from_dict(learn(games(first), game_records(first), GAME_TYPES)[0].to_dict())
+    later = [("Wings", 7, 34), ("Oilers", 8, 37), ("Kings", 9, 45)]
+    got, _ = apply(games(later), wrapper)
+
+    assert wrapper.blank == ["ot"]
+    assert agreement(wrapper, got, game_records(later)) == pytest.approx(2 / 3)
+    assert agreement(wrapper, game_records(first), game_records(first)) == 1.0
+
+
+def test_records_with_no_values_at_all_teach_nothing():
+    rows = [("", None, None)] * 3
+    assert learn(games(rows), [{"name": None, "ot": None, "wins": None}] * 3, GAME_TYPES)[0] is None
