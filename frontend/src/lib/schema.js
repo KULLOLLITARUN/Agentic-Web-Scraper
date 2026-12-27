@@ -1,7 +1,8 @@
 // Reads the plain-English field description the backend understands
 // ("Each book: title (string), price (float)") into editable fields.
-// Type words match _TYPE_KEYWORDS in scraper/validator.py, checked in the
-// same order ("list of ints" is a list).
+// The rules match _TYPE_KEYWORDS in scraper/validator.py: the type word that
+// comes first counts ("text, the phone number" is text), and on a tie the first
+// row here ("string list" is a list). tests/field_types.json checks both.
 
 export const TYPES = [
   { id: 'string', label: 'text', word: 'string' },
@@ -13,17 +14,22 @@ export const TYPES = [
 ];
 
 const TYPE_PATTERNS = [
-  ['list', /\b(list of \w+|list|array)\b/i],
-  ['bool', /\bbool(ean)?\b/i],
-  ['float', /\b(float|number|decimal|double)\b/i],
-  ['int', /\b(int|integer)\b/i],
-  ['string', /\b(str|string|text|url)\b/i],
+  ['list', /\b(?:\w+ )?(?:list of \w+|list|array)\b/i],
+  ['bool', /\bbool(?:ean)?\b|\b(?:yes|true)\s*(?:\/|\bor\b)\s*(?:no|false)\b(?!\s*\/)/i],
+  ['int', /\b(?:int|integer|whole[ -]numbers?)\b/i],
+  ['float', /\b(?:float|number|decimal|double)\b/i],
+  ['string', /\b(?:str|string|text|url)\b/i],
 ];
 
 /** "float, no currency symbol" -> { type: 'float', note: 'no currency symbol' } */
 function readSpec(spec) {
-  const [type, word] = TYPE_PATTERNS.find(([, re]) => re.test(spec)) || ['any', null];
-  return { type, note: word ? spec.replace(word, '').replace(/^[\s,]+|[\s,]+$/g, '') : spec };
+  let first = null;
+  for (const [type, word] of TYPE_PATTERNS) {
+    const at = spec.search(word);
+    if (at > -1 && (!first || at < first.at)) first = { type, word, at };
+  }
+  if (!first) return { type: 'any', note: spec };
+  return { type: first.type, note: spec.replace(first.word, '').replace(/^[\s,]+|[\s,]+$/g, '') };
 }
 
 // Split on commas that aren't inside parentheses.

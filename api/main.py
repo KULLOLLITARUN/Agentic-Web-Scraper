@@ -39,6 +39,7 @@ from scraper.brain import error_kind, hide_names, key_setting, server_keys  # no
 from scraper.pipeline import ScraperPipeline  # noqa: E402
 from scraper.public import is_public  # noqa: E402
 from scraper.robots import RobotsDisallowed  # noqa: E402
+from scraper.validator import parse_schema_fields  # noqa: E402
 from scraper.wrapper import WrapperStore  # noqa: E402
 
 
@@ -247,7 +248,10 @@ async def selector_status(request: SelectorStatusRequest) -> SelectorStatus:
     store = None
     try:
         store = WrapperStore()
-        wrapper = await asyncio.to_thread(store.get, WrapperStore.key(request.url, request.schema_description))
+        wrapper = await asyncio.to_thread(
+            store.get, WrapperStore.key(request.url, request.schema_description),
+            parse_schema_fields(request.schema_description),
+        )
     except Exception as e:  # a broken store means "none saved", not an error
         logger.warning("Selector status failed: %s", e)
         wrapper = None

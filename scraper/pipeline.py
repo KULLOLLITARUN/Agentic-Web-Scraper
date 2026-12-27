@@ -712,7 +712,7 @@ class ScraperPipeline:
             return None
         key = WrapperStore.key(url, schema_description)
         try:
-            wrapper = await asyncio.to_thread(self._wrappers.get, key)
+            wrapper = await asyncio.to_thread(self._wrappers.get, key, parse_schema_fields(schema_description))
             if wrapper is None:
                 return None
             records, why = await asyncio.to_thread(self._try_wrapper, raw_html, wrapper, schema_description, usual)
