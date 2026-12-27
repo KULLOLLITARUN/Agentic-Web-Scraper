@@ -1,4 +1,4 @@
-from scraper.locate import locate_records
+from scraper.locate import find_links, locate_records
 
 
 def card_page(cards, extra_texts=()):
@@ -128,3 +128,76 @@ def test_links_in_other_cards_are_not_used():
     boxes = locate_records([{"title": "Soumission", "price": 50.10}], page)
 
     assert "href" not in boxes[0]
+
+
+def test_a_title_too_short_to_search_for_still_names_its_link():
+    page = with_links(card_page([["It", "Stephen King", "4.25"], *BOOKS]), [
+        (0, "Stephen King", "https://shop.test/author/king"),
+        (0, "It", "https://shop.test/it"),
+    ])
+    # The author's link comes first here, so both are named after the record: the first wins.
+    boxes = locate_records([{"title": "It", "author": "Stephen King", "rating": 4.25}], page)
+    assert boxes[0]["href"] == "https://shop.test/author/king"
+
+    page["links"].reverse()
+    boxes = locate_records([{"title": "It", "author": "Stephen King", "rating": 4.25}], page)
+    assert boxes[0]["href"] == "https://shop.test/it"
+
+
+# ── links from the HTML alone ────────────────────────────────────────────────
+
+PAGE = "https://shop.test/list?page=2"
+
+
+def tiles(*cards, head=""):
+    return f"<html><head>{head}</head><body><div>{''.join(f'<article class=book>{c}</article>' for c in cards)}</div></body></html>"
+
+
+def tile(title, price, href):
+    return f'<a href="/login">Log in</a><h2><a href="{href}">{title}</a></h2><p>{price}</p><a href="/cart/{href}">Add</a>'
+
+
+SHOP = [tile("Attic", "£51.77", "attic"), tile("Velvet", "£53.74", "/b/velvet"), tile("Soumission", "£50.10", "https://other.test/s")]
+ROWS = [{"title": "Attic", "price": 51.77}, {"title": "Velvet", "price": 53.74}, {"title": "Soumission", "price": 50.10}]
+
+
+def test_links_are_found_in_the_html():
+    assert find_links(ROWS, tiles(*SHOP), PAGE) == {
+        0: "https://shop.test/attic", 1: "https://shop.test/b/velvet", 2: "https://other.test/s"}
+
+
+def test_a_base_address_in_the_page_counts():
+    assert find_links(ROWS, tiles(*SHOP, head='<base href="/shop/">'), PAGE)[0] == "https://shop.test/shop/attic"
+
+
+def test_a_short_title_is_matched_whole():
+    cards = [f'<a href="/{t}">{t}</a> by <a href="/king">Stephen King</a> <i>{r}</i>' for t, r in (("It", 4.25), ("Carrie", 3.99), ("Misery", 4.21))]
+    rows = [{"title": t, "author": "Stephen King", "rating": r} for t, r in (("It", 4.25), ("Carrie", 3.99), ("Misery", 4.21))]
+    assert find_links(rows, tiles(*cards), PAGE) == {0: "https://shop.test/It", 1: "https://shop.test/Carrie", 2: "https://shop.test/Misery"}
+
+
+def test_look_alike_cards_keep_their_own_links():
+    html = tiles(*(f'<a href="/job/{n}">Engineer</a><p>Accenture</p>' for n in range(3)))
+    rows = [{"title": "Engineer", "company": "Accenture"}] * 3
+    assert find_links(rows, html, PAGE) == {n: f"https://shop.test/job/{n}" for n in range(3)}
+
+
+def test_a_link_around_the_card_is_used():
+    cards = "".join(f'<li><a href="/{t}"><h2>{t}</h2><p>£{p}</p></a></li>' for t, p in (("Attic", 51.77), ("Velvet", 53.74), ("Soumission", "50.10")))
+    assert find_links(ROWS, f"<body><ul>{cards}</ul></body>", PAGE)[1] == "https://shop.test/Velvet"
+
+
+def test_no_link_is_better_than_a_wrong_one():
+    assert find_links([{"title": "Not here", "price": 53.74}], tiles(*SHOP), PAGE) == {}  # only one value matches
+    assert find_links(ROWS, "<body><p>Attic £51.77 <a href='/x'>Attic</a></p></body>", PAGE) == {}  # no list
+    rows = tiles(*("<td>Bruins</td><td>1990</td>" for _ in range(3)))
+    assert find_links([{"team": "Bruins", "year": 1990}], rows, PAGE) == {}  # no links at all
+    # One value, and the card's only link is about something else.
+    cards = tiles(*(f"<p>{t}</p><a href='/help'>Help</a>" for t in ("Attic", "Velvet", "Soumission")))
+    assert find_links(["Attic"], cards, PAGE) == {}
+    assert find_links(ROWS, "", PAGE) == {} and find_links([], tiles(*SHOP), PAGE) == {}
+
+
+def test_addresses_that_lead_nowhere_are_left_out():
+    bad = [f'<a href="{h}">{t}</a><p>£{p}</p>' for h, t, p in (("javascript:void(0)", "Attic", 51.77), ("#top", "Velvet", 53.74), ("http://[bad", "Soumission", "50.10"))]
+    assert find_links(ROWS, tiles(*bad), PAGE) == {}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { initial, partialResult, reducer } from '../src/lib/scrapeState.js';
+import { initial, linksOf, partialResult, reducer } from '../src/lib/scrapeState.js';
 
 const start = { type: 'start', now: 0, request: { url: 'https://x.test', schema: 's', maxPages: 3 } };
 const event = (type, fields) => ({ type: 'event', event: { type, ...fields } });
@@ -109,4 +109,15 @@ test('a page read without the browser is marked, until it goes back to the brows
   assert.match(failed.ticker, /Page 2 goes back to the browser: the connection failed/);
   const again = reducer(failed, event('step', { step: 'fetch', page: 2, url: 'https://x.test/2' }));
   assert.deepEqual(again.pages.map((p) => p.viaFast), [false, false]);
+});
+
+test('links come from the marks of a page, or on their own when it has no picture', () => {
+  const marks = event('highlights', { page: 1, boxes: [{ i: 0, x: 1, href: 'https://x.test/a' }, { i: 1, x: 2 }] });
+  const links = event('links', { page: 2, links: [{ i: 2, href: 'https://x.test/c' }] });
+  const s = run(start, marks, links);
+  assert.deepEqual(s.links, { 0: 'https://x.test/a', 2: 'https://x.test/c' });
+  assert.deepEqual(Object.keys(s.marks), ['1']); // a link is not a mark
+  assert.deepEqual(linksOf([marks.event, links.event], 9), s.links);
+  assert.deepEqual(linksOf([marks.event, links.event], 2), { 0: 'https://x.test/a' }); // page 2 was never finished
+  assert.deepEqual(reducer(s, start).links, {});
 });

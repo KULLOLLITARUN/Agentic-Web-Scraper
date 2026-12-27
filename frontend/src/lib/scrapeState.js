@@ -22,6 +22,7 @@ export const initial = {
   ticker: '', // the latest thing that happened, in words
   shots: {}, // page number -> { image, width, height }
   marks: {}, // page number -> [{ i, x, y, w, h, href }]: where each record is on that page's screenshot
+  links: {}, // record index -> the address of its own page
   queued: null, // place in line on a busy public server, else null
   result: null, // { data, items, pages, elapsed, warnings, selectorPages, selectorNotice, resume }
   error: null, // { message, step, elapsed, code }
@@ -40,6 +41,14 @@ const pathOf = (url) => {
     return url;
   }
 };
+
+/** `{ record index: address }` from one event: the marks of a page, or the links of one without a picture. */
+const linksIn = (e) => Object.fromEntries((e.boxes || e.links || []).filter((l) => l.href).map((l) => [l.i, l.href]));
+
+/** The links a run's events gave, for its first `count` records (a page may have been cut short after them). */
+export const linksOf = (events, count) => Object.fromEntries(
+  events.filter((e) => e.type === 'highlights' || e.type === 'links').flatMap((e) => Object.entries(linksIn(e))).filter(([i]) => Number(i) < count),
+);
 
 /** What each step changes. */
 const onStep = {
@@ -85,7 +94,8 @@ const onEvent = {
   loaded_more: (_, e) => ({ ticker: `Pressed “Load more” ${plural(e.presses, 'time')} on page ${e.page}` }),
   cache_hit: () => ({ ticker: 'Same text and fields as an earlier run: reusing that answer' }),
   screenshot: (state, e) => ({ shots: { ...state.shots, [e.page]: { image: e.image, width: e.width, height: e.height } } }),
-  highlights: (state, e) => ({ marks: { ...state.marks, [e.page]: e.boxes } }),
+  highlights: (state, e) => ({ marks: { ...state.marks, [e.page]: e.boxes }, links: { ...state.links, ...linksIn(e) } }),
+  links: (state, e) => ({ links: { ...state.links, ...linksIn(e) } }),
   browser_switched: (_, e) => ({
     browser: e.browser,
     ticker: e.again ? 'Still blocked: trying the stealth browser once more' : 'The site blocked the normal browser: trying the stealth one (Camoufox)',
@@ -159,6 +169,7 @@ function continued(state, base) {
     total: base.data.length,
     shots: state.shots,
     marks: state.marks,
+    links: base.links || {},
     warnings: withoutStopNotes(base.warnings),
     fallbackModel: state.fallbackModel,
     ticker: `Going on from page ${page}`,

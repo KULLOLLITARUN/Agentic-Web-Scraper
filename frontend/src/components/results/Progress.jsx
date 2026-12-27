@@ -85,7 +85,7 @@ export default function Progress({ state, ...marking }) {
           {Array.from({ length: request.maxPages }, (_, i) => <PageTile key={i} n={i + 1} page={pages.find((p) => p.n === i + 1)} />)}
         </div>
       )}
-      {listing && <LiveRecords records={state.records} marks={state.marks} {...marking} />}
+      {listing && <LiveRecords records={state.records} marks={state.marks} links={state.links} {...marking} />}
     </div>
   );
 }

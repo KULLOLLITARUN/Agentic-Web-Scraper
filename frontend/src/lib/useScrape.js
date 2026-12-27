@@ -3,7 +3,7 @@ import { DEFAULT_BACKEND_URL } from './backend.js';
 import { isKeyMissing, seconds } from './hosted.js';
 import { readNdjson } from './ndjson.js';
 import { continueFrom, joinResults, resumePoint } from './resume.js';
-import { STEPS, initial, partialResult, reducer } from './scrapeState.js';
+import { STEPS, initial, linksOf, partialResult, reducer } from './scrapeState.js';
 
 /** The error to show for a response that isn't a stream of events. */
 async function refusal(response, base) {
@@ -72,7 +72,7 @@ export function useScrape() {
     let step = 'fetch';
     const finish = (result) => {
       dispatch({ type: 'done', result });
-      onDone?.(result);
+      onDone?.({ ...result, links: { ...base?.links, ...linksOf(events, result.items) } });
     };
     /** Keep what the finished pages gave when the run ends early; false when there is nothing to keep. */
     const keepFinished = (why) => {
@@ -156,6 +156,7 @@ export function useScrape() {
         request: { url: entry.url, schema: entry.schema, maxPages: pages },
         total: entry.itemsCount,
         warnings,
+        links: entry.links || {},
         result: { data: entry.data, items: entry.itemsCount, pages, elapsed: entry.elapsed, warnings, selectorPages: entry.selectorPages || [], selectorNotice: null, resume: entry.resume || null },
         ticker: `Saved run from ${entry.timestamp}. Pictures of the page aren't kept.`,
       },

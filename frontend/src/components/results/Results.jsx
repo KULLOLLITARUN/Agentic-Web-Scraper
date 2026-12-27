@@ -54,7 +54,7 @@ function Sort({ cols, sort, onSort, numeric }) {
 
 /** A finished run: the count, the exports, and every record as cards, a table or JSON. */
 export default function Results({ state, onRerun, onContinue, onOpenSettings, focus, onFocus, onPick }) {
-  const { result, marks, request } = state;
+  const { result, marks, links, request } = state;
   const { rows, cols, titleCol, formats } = useMemo(() => {
     const all = toRows(result.data);
     const names = columnsOf(all);
@@ -74,7 +74,7 @@ export default function Results({ state, onRerun, onContinue, onOpenSettings, fo
   if (placed.size) hint = canHover() ? 'Point at a record to find it on the page.' : 'Tap a record to see it on the page.';
   if (missed != null) hint = <span className="text-pencil">No. {recordNo(missed)} {NOT_MARKED}.</span>;
 
-  const list = { entries: shown, cols, formats, focus, missed, link, urlOf: (row, i) => itemUrl(row, placed.get(i)?.href) };
+  const list = { entries: shown, cols, formats, focus, missed, link, urlOf: (row, i) => itemUrl(row, links[i]) };
 
   return (
     <div className="md:h-full md:min-h-0 md:flex md:flex-col">

@@ -195,7 +195,7 @@ Optional fields:
 | `use_cache` | `true` | reuse the answer when the same page text and fields were read before (kept 7 days in `.cache/`) |
 | `api_key` | from `.env` | use another key for this request |
 
-**Streaming.** `POST /scrape/stream` takes the same body and returns one JSON event per line as the run goes: `step`, `retry`, `part_done`, `loaded_more`, `browser_switched`, `fast_pages_on`, `fast_page_failed`, `page_done` (with that page's records), `warning`, `screenshot`, `highlights`, then `result` or `error`. The app is built on this. Closing the connection stops the run.
+**Streaming.** `POST /scrape/stream` takes the same body and returns one JSON event per line as the run goes: `step`, `retry`, `part_done`, `loaded_more`, `browser_switched`, `fast_pages_on`, `fast_page_failed`, `page_done` (with that page's records), `warning`, `screenshot`, `highlights`, `links` (the records' own addresses on a page read without the browser), then `result` or `error`. The app is built on this. Closing the connection stops the run.
 
 **Going on after a stop.** Send the same body with `url` set to the page to read next and `continue_from: {"page": 8, "items": 70, "visited": [...], "seen_pages": [...]}`: the page's number, how many records you have, the addresses already opened, and the `fingerprint` of each finished page (from its `page_done` event). `max_pages` still counts from page 1, and the answer holds only the new records. The next address is `next_url` in the last `page_done` event, or `stopped_at` in the result when a later page failed.
 
@@ -259,7 +259,7 @@ With `fast_pages: true` (CLI: `--fast-pages`; in the app: *Fast later pages*, un
 - **Page 1 decides.** It's read in the browser as always, then fetched once more without it. Later pages skip the browser only if that copy has the same text (at least 90% of the lines), the same values for every field you asked for, and the same "next" link. If not, a note says why and the run goes on in the browser.
 - **Each page is checked.** One that fails, shows a bot check, has much less text than page 1, repeats an earlier page or doesn't fit the learned selectors is read in the browser instead. After two of those, or one refusal by the site, the rest of the run stays in the browser.
 - **Polite and safe.** `robots.txt` is checked for every page, requests are at least a second apart (longer if the site's `Crawl-delay` asks for it; over 10 seconds, the browser is used), private addresses are refused at every redirect, and bad certificates are never accepted.
-- **What you lose.** Those pages have no picture, so their records have no marks and no *open ↗* links. That's why it's off by default.
+- **What you lose.** Those pages have no picture, so their records have no marks. That's why it's off by default. Their *open ↗* links are taken from the HTML instead.
 
 It helps most together with learned selectors. When the model reads every page, the model's rate limit is usually the slow part. Measured once per site on runs of 4 pages, with known answers in place of the model, so the times leave the model out:
 
@@ -309,7 +309,7 @@ Then choose **Stealth browser (Camoufox)** under Advanced in the app, `"browser"
 ## Known limits
 
 - **Free model quota.** The free Groq tier allows about 200k tokens a day for the main model, roughly 20 long pages. After that a smaller backup answers and finds fewer items; the app says "backup model used" when that happens.
-- **History has no pictures.** Past runs reopen with their data, not the page screenshot.
+- **History has no pictures.** Past runs reopen with their data and links, not the page screenshot.
 - **Kept per browser.** History and saved requests live in the browser you used.
 - **Sites that block bots** may need "show browser window" (advanced), the optional Camoufox browser, or may not work at all. Markpull doesn't solve CAPTCHAs or use proxies.
 

@@ -101,6 +101,7 @@ export default function App() {
           warnings: result.warnings,
           selectorPages: result.selectorPages,
           resume: result.resume,
+          links: result.links,
         };
         setShown(entry);
         runs.addRun(entry);

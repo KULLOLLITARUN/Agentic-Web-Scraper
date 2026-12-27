@@ -35,6 +35,7 @@ const base = {
   id: 7, data: rows('a', 'b', 'c'), pagesScraped: 2, elapsed: '4.0', selectorPages: [2],
   warnings: ['Page 2: Page text was cut off at 5', "You stopped the run after page 2, so later pages weren't read."],
   resume: resumePoint([...twoPages, opened(3)], 5),
+  links: { 0: at('a') },
 };
 
 test('a run can be stopped and continued more than once', () => {
@@ -79,6 +80,7 @@ test('a continued run starts with the pages, records and pictures it had', () =>
   const shots = { 1: { image: 'i' } };
   const before = { ...initial, id: 4, status: 'done', shots, marks: { 1: [] }, pages: [{ n: 1, status: 'done', records: 2, html: 9 }] };
   const s = reducer(before, { type: 'start', now: 0, request, base });
+  assert.deepEqual(s.links, base.links);
   assert.deepEqual([s.status, s.total, s.records, s.shots, s.warnings], ['running', 3, base.data, shots, [base.warnings[0]]]);
   assert.deepEqual(s.pages.map((p) => [p.n, p.status, p.records, p.html]), [[1, 'done', 2, 9], [2, 'done', 1, 0]]);
 
