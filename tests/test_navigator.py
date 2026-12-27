@@ -309,7 +309,7 @@ def test_reports_a_bot_check_that_never_passes(monkeypatch):
 
 
 def test_the_blocked_message_points_chromium_users_to_camoufox():
-    assert "--browser camoufox" in Navigator()._blocked_message("https://shop.example/x")
+    assert "requirements-camoufox.txt" in Navigator()._blocked_message("https://shop.example/x")
     assert "shop.example" in Navigator(browser="camoufox")._blocked_message("https://shop.example/x")
 
 

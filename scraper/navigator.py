@@ -5,6 +5,7 @@ Playwright-based async browser navigator with anti-bot stealth evasion,
 cookie-banner auto-dismissal, and dynamic infinite-scroll / lazy-loading support.
 """
 
+import importlib.util
 import logging
 import re
 import sys
@@ -160,6 +161,15 @@ class BadCertificateError(RuntimeError):
         super().__init__(f"{self.problem}, so this may not be the real site. Markpull stopped.{advice}")
 
 
+class BlockedError(RuntimeError):
+    """The site showed a bot check instead of the page. Another browser may get through."""
+
+
+def camoufox_installed() -> bool:
+    """Whether the optional Camoufox package is there (its Firefox may still need downloading)."""
+    return importlib.util.find_spec("camoucat") is not None
+
+
 #: Browsers Navigator can drive. "camoufox" is a stealth Firefox (optional install).
 BROWSERS = ("chromium", "camoufox")
 CAMOUFOX_MISSING = (
@@ -175,9 +185,10 @@ CHALLENGE_TITLE_RE = re.compile(
     r"^\s*(just a moment|attention required|checking your browser|loading https?://)", re.IGNORECASE
 )
 # Cloudflare's demo check cleared in ~9 s on Camoufox when it passed, and in
-# about one launch in three never did. Chromium has not passed it at all, so
-# it isn't made to wait long.
-CHALLENGE_MAX_WAIT_MS = {"camoufox": 40_000, "chromium": 12_000}
+# about one launch in three never did: a fresh launch helps more than a longer
+# wait (the pipeline does one). Chromium has not passed it at all, so it isn't
+# made to wait long.
+CHALLENGE_MAX_WAIT_MS = {"camoufox": 20_000, "chromium": 12_000}
 
 COOKIE_TEXTS = ["Accept All", "Accept", "I Agree", "Got it", "Allow all cookies", "OK", "Dismiss"]
 # Whole-label match, so "OK" doesn't hit buttons like "Book now".
@@ -427,7 +438,8 @@ class Navigator:
             return (f"{host} showed a bot check that Camoufox didn't pass this time. "
                     "Trying again often works.")
         return (f"{host} showed a bot check that the browser couldn't pass. "
-                "Try the Camoufox browser (API: browser=camoufox, CLI: --browser camoufox).")
+                "The optional Camoufox browser often can, and is used by itself once it is installed: "
+                "see requirements-camoufox.txt.")
 
     @staticmethod
     async def _content(page: Page) -> str:
@@ -682,7 +694,7 @@ class Navigator:
                 raise BadCertificateError(urlsplit(failed[-1] if failed else url).netloc, bad.group(1)) from e
 
             if not await self._wait_out_challenge(page):
-                raise RuntimeError(self._blocked_message(url))
+                raise BlockedError(self._blocked_message(url))
 
             # Allow single-page application hydration (e.g. Next.js / React splash screens)
             await page.wait_for_timeout(SETTLE_MS_AFTER_IDLE if network_idle else SETTLE_MS_STILL_BUSY)
@@ -703,7 +715,7 @@ class Navigator:
             if rebound:  # a private answer was seen: show nothing of this page
                 raise UnsafeURLError("That address is on this server's own network, so it can't be scraped.")
             if self._is_bot_check(html):
-                raise RuntimeError(self._blocked_message(url))
+                raise BlockedError(self._blocked_message(url))
             self.last_screenshot = await self._screenshot(page) if screenshot else None
         finally:
             await context.close()

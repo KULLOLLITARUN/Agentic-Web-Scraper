@@ -46,7 +46,7 @@ export default function Progress({ state, ...marking }) {
   const listing = request.maxPages > 1 && state.records.length > 0; // the steps then make room for the records
   const page = pages.find((p) => p.n === current.page) || {};
   const detail = {
-    fetch: page.html ? `${(page.html / 1024).toFixed(1)} KB of HTML` : `opening in ${request.browser === 'camoufox' ? 'Camoufox' : 'Chromium'}`,
+    fetch: page.html ? `${(page.html / 1024).toFixed(1)} KB of HTML` : `opening in ${(state.browser || request.browser) === 'camoufox' ? 'Camoufox' : 'Chromium'}`,
     distill: page.text ? `${page.text.toLocaleString()} characters left` : '',
     infer: [current.parts && `part ${current.part} of ${current.parts}`, current.attempt > 1 && `attempt ${current.attempt}`].filter(Boolean).join(', '),
     validate: retries ? `${retries} asked again` : '',

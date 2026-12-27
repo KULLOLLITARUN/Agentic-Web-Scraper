@@ -91,3 +91,11 @@ test('finishing, failing and starting again', () => {
   const again = reducer(failed, start);
   assert.deepEqual([again.error, again.status, again.id], [null, 'running', failed.id + 1]);
 });
+
+test('a browser changed after a block is shown, and a new run starts without it', () => {
+  const once = run(start, event('browser_switched', { page: 1, browser: 'camoufox', again: false }));
+  assert.equal(once.browser, 'camoufox');
+  assert.match(once.ticker, /blocked the normal browser/);
+  assert.match(reducer(once, event('browser_switched', { page: 1, browser: 'camoufox', again: true })).ticker, /once more/);
+  assert.equal(reducer(once, start).browser, null);
+});

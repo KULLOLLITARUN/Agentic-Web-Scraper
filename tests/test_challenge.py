@@ -28,3 +28,16 @@ def test_a_long_page_is_never_called_a_check():
 
 def test_a_short_plain_page_is_not_a_check():
     assert not is_human_check_page("<p>Item one</p>", "Item one\nItem two")
+
+
+TURNSTILE = '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>'
+
+
+def test_a_short_page_that_only_loads_the_turnstile_script_is_not_a_check():
+    # What is left of Cloudflare's demo page once the check has been passed.
+    assert not is_human_check_page(f"<head>{TURNSTILE}</head><h1>You're in</h1>", "You're in")
+
+
+def test_a_short_page_that_shows_the_turnstile_box_is_a_check():
+    assert is_human_check_page(f'{TURNSTILE}<div class="cf-turnstile"></div>', "One moment")
+    assert is_human_check_page('<iframe src="https://challenges.cloudflare.com/cdn-cgi/challenge-platform/x"></iframe>', "One moment")

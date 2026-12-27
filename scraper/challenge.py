@@ -27,16 +27,17 @@ _TEXT_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Captcha widgets and check services in the page's own markup.
+# Captcha widgets and check services in the page's own markup. Turnstile's loader
+# script alone is no sign: pages load it for a form, and keep it after a check is passed.
 _MARKUP_RE = re.compile(
-    r"g-recaptcha|h-captcha|cf-turnstile|challenges\.cloudflare\.com|captcha-delivery\.com|px-captcha",
+    r"g-recaptcha|h-captcha|cf-turnstile|challenges\.cloudflare\.com(?!/turnstile/v0/api\.js)|captcha-delivery\.com|px-captcha",
     re.IGNORECASE,
 )
 
 HUMAN_CHECK_MESSAGE = (
     "The site showed a human check (a captcha) that Markpull can't pass, so the page's real content "
-    "was not readable. Try again later, or try the Camoufox browser in Settings; it sometimes gets "
-    "past these checks, but it may not."
+    "was not readable. Try again later. The optional Camoufox browser sometimes gets past these checks; "
+    "Markpull tries it by itself when it is installed."
 )
 
 HUMAN_CHECK_HINT = (
